@@ -1,8 +1,10 @@
-# multisim-mcp
+# Multisim MCP Lab Edition
 
 [简体中文](README.md) · **English**
 
 An unofficial local MCP integration for NI Multisim, focused on helping AI assistants produce clean, readable schematic wiring. It supports native project editing, interactive simulation, and numerical analysis.
+
+This fork builds on [Arthyra/multisim-mcp v0.8.0](https://github.com/Arthyra/multisim-mcp/tree/v0.8.0) and adds DC sweep, waveform measurements, and instrument tools for analog electronics labs. See the [changelog](CHANGELOG.md) for release details and hardware verification.
 
 [Open the quick-start guide](QUICKSTART.md#english)
 
@@ -16,7 +18,13 @@ An unofficial local MCP integration for NI Multisim, focused on helping AI assis
 
 - **Edit schematics.** Look up and place specific parts from the Multisim master database, save an editable `.ms14`, and verify electrical connectivity using the native netlist.
 - **Check a digital truth table.** Run interactive simulation in Multisim (press F5 to start it manually), set each switch combination, and compare live indicators with expected values after a specified simulated interval. The tool then restores the original switches.
-- **Measure voltages and read waveforms.** Use Native first for DC operating-point, transient, and AC analysis. Hand the saved circuit to COM for a COM-specific capability, a cross-check, or an explicit request. The gateway verifies that both backends use the same file.
+- **Measure voltages and read waveforms.** Use Native first for DC operating-point, DC sweep, transient, and AC analysis. Hand the saved circuit to COM for a COM-specific capability, a cross-check, or an explicit request. The gateway verifies that both backends use the same file.
+
+## Analog lab tools
+
+- `native_run_dc_sweep` sweeps an independent source in the native simulator. `native_run_parameter_sweep` restores the original component parameters after the experiment.
+- `native_measure_lab_response` measures cutoff frequencies, bandwidth, and 10–90% rise or fall time. `native_read_lab_meter` reads DC and RMS results from waveforms, and `native_export_lab_plot` renders traces and Bode plots.
+- `com_list_lab_instruments` and `com_configure_lab_instrument` read saved instrument settings or apply them to a new `.ms14` copy. Reopen the copy to use the settings, and call `native_capture_lab_panel` to capture an open instrument panel. See the [local setup](QUICKSTART.md#lab-instruments-and-schematic-setup).
 
 ## Compatibility and limits
 

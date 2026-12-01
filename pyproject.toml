@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "multisim-unified-mcp"
-version = "0.8.0"
+version = "0.8.1a1"
 description = "One MCP endpoint for native editing and COM automation in NI Multisim"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 dependencies = ["anyio>=4.9,<5", "mcp==2.3.0", "pydantic>=2,<3"]
 
 [project.scripts]

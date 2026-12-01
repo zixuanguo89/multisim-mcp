@@ -7,3 +7,7 @@ args = ["-m", "multisim_mcp.server"]
 
 [com.env]
 MULTISIM_MCP_WORKER_PYTHON = 'ABSOLUTE_PATH_TO_32_BIT_COM_WORKER_PYTHON'
+# Optional local assets required for saved instrument editing and schematic generation.
+# MULTISIM_MCP_EWD = 'ABSOLUTE_PATH_TO_PINNED_CODEC/dist/ewd.js'
+# MULTISIM_MCP_EWE = 'ABSOLUTE_PATH_TO_PINNED_CODEC/dist/ewe.js'
+# MULTISIM_MCP_TEMPLATE_DIR = 'ABSOLUTE_PATH_TO_LOCALLY_GENERATED_COMPONENT_PACK'

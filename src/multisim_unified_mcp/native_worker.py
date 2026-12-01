@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from base64 import b64encode
 from functools import cache
+import math
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import Literal
+from uuid import uuid4
+
+from mcp.types import CallToolResult, ImageContent
 
 
 NATIVE_VERSION = "0.5.2"
@@ -50,7 +54,6 @@ def export_schematic_image(export_image, output_path, overwrite, dpi, scale, reg
     if output_path is not None:
         return export_image(output_path, *options)
 
-    from mcp.types import CallToolResult, ImageContent
 
     with TemporaryDirectory(prefix="multisim-mcp-preview-") as directory:
         png = Path(directory) / "schematic.png"
@@ -245,6 +248,13 @@ def main() -> None:
     from multisim_unified_mcp.layout_workflow import (
         apply_reviewed_layout, layout_identity, placement_operations, register_layout_plan,
     )
+    from multisim_unified_mcp.lab_analysis import (
+        bandwidth, edge_time, parameter_readback, response_vectors, waveform_plot,
+    )
+    from multisim_unified_mcp.lab_panels import capture_panel
+    from multisim_native_mcp.measurements import series
+    from multisim_native_mcp.waveforms import export_csv, parse_raw, signal_index, summarize
+    from mcp.types import CallToolResult, ImageContent
 
     layout_plans = {}
     managed_copies = set()
@@ -323,6 +333,172 @@ def main() -> None:
                 state["components"], statements(result["content"]), result["diagnostics"],
             ))
         return result, state
+
+    for name in ("native_get_parameters", "native_set_parameter", "native_edit_batch"):
+        server.server.remove_tool(name)
+
+    @server.server.tool()
+    @server.checked
+    def native_get_parameters(component_ref: str) -> dict:
+        """Read numeric and expression parameters. A resolved literal is returned as value; stored_value identifies a different native slot."""
+        return parameter_readback(server.native_get_parameters(component_ref))
+
+    @server.server.tool()
+    @server.checked
+    def native_set_parameter(component_ref: str, index: int, value: float | None = None,
+                             expression: str | None = None) -> dict:
+        """Set an existing parameter by index or literal expression, then read back the effective value. Use native_get_parameters to find the index."""
+        return parameter_readback(server.native_set_parameter(component_ref, index, value, expression))
+
+    @server.server.tool()
+    @server.checked
+    def native_edit_batch(operations: list[dict], include_state: bool = True,
+                          atomic: bool = True, include_parameters: bool = False) -> dict:
+        """Apply edits as one undo unit. Use standalone edit names (with or without native_) and their argument names. Atomic batches roll back on failure. Returns effective literal parameter values."""
+        return parameter_readback(server.native_edit_batch(operations, include_state, atomic, include_parameters))
+
+    @server.server.tool()
+    @server.checked
+    def native_run_dc_sweep(source_ref: str, start: float, stop: float, step: float) -> dict:
+        """Sweep a named independent voltage or current source in Multisim's native SPICE engine. The source value and stored analysis settings are preserved. Returns RAW, CSV and numerical series metadata."""
+        if not re.fullmatch(r"[VI][A-Za-z0-9_]+", source_ref, re.IGNORECASE):
+            raise ValueError("source_ref must be an independent source reference such as V1 or I1")
+        if not all(map(math.isfinite, (start, stop, step))) or start == stop or not step:
+            raise ValueError("Use finite start and stop values and a nonzero step")
+        steps = (stop - start) / step
+        if not 1 <= steps <= 9999:
+            raise ValueError("Step must traverse the requested range in 1 to 9999 increments")
+        host = server.host
+        with host.lock:
+            if host.interactive_status()["state_name"] in ("running", "paused"):
+                raise ValueError("Stop interactive simulation before running DC Sweep")
+            report, _ = power_netlist()
+            if report["failed"] or any(d.get("reason") == "missing_connection" for d in report["diagnostics"]):
+                raise ValueError("Resolve the native netlist errors or missing supplies before sweeping")
+            sources = {line.split()[0].casefold(): line.split()[0]
+                       for line in report["content"].splitlines() if re.match(r"^[vi]\S+\s", line, re.I)}
+            source = sources.get((source_ref[0] + source_ref).casefold()) or sources.get(source_ref.casefold())
+            if source is None:
+                raise ValueError(f"Source {source_ref} was not found in the native netlist")
+            command = f"dc {source} {start:.16g} {stop:.16g} {step:.16g}"
+            stem = host.folder() / ("dc-sweep-" + uuid4().hex)
+            host.analysis_started.clear()
+            try:
+                host.numeric_session_used = True
+                with host.analysis_transport(stem) as transport:
+                    result = host.call("simulate", {
+                        "source_path": str(transport.with_suffix(".cir")),
+                        "saved_commands": {"command": command, "options_command": ""},
+                    })
+                    if result.get("failed"):
+                        raise RuntimeError("Multisim DC Sweep failed: " + str(result.get("errors") or result.get("error_text")))
+                    host.call("simulationExport", {"path": str(transport.with_suffix(".raw"))})
+            finally:
+                host.analysis_started.clear()
+            raw, csv = stem.with_suffix(".raw"), stem.with_suffix(".csv")
+            data = parse_raw(raw)
+            if not re.search(r"dc\s+(?:transfer|sweep)", data["plot"] or "", re.IGNORECASE):
+                raise RuntimeError(f"Multisim returned an unexpected plot: {data['plot']}")
+            export_csv(data, csv)
+            return {"analysis": "dc_sweep", "source_ref": source_ref, "command": command,
+                    "plot": data["plot"], "points": data["points"], "vectors": summarize(data),
+                    "raw_path": str(raw), "csv_path": str(csv), "unit_system": "SI"}
+
+    def measured_series(raw_path, signal, reference, start, stop):
+        data = parse_raw(Path(raw_path))
+        if data["rows"][-1][0] < data["rows"][0][0] and not data["complex"]:
+            data = {**data, "rows": list(reversed(data["rows"]))}
+        axis, samples = series(data, signal, start, stop)
+        if reference is not None:
+            _, reference_samples = series(data, reference, start, stop)
+        else:
+            reference_samples = [1.0] * len(samples)
+        return data, axis, samples, reference_samples
+
+    @server.server.tool()
+    @server.checked
+    def native_measure_lab_response(raw_path: str, signal: str,
+                                    kind: Literal["bode", "rise", "fall"] = "bode",
+                                    reference: str | None = None, start: float | None = None,
+                                    stop: float | None = None, drop_db: float = 3.0,
+                                    initial: float | None = None, final: float | None = None) -> dict:
+        """Measure peak-relative AC cutoffs and bandwidth, or a transient 10–90% rise/fall time. For AC pass the input as reference. Null cutoffs were not bracketed by the sampled sweep."""
+        data, axis, samples, reference_samples = measured_series(raw_path, signal, reference, start, stop)
+        if kind == "bode" and data["complex"]:
+            gains, _ = response_vectors(axis, samples, reference_samples)
+            return {"signal": signal, "reference": reference, **bandwidth(axis, gains, drop_db)}
+        if kind != "bode" and not data["complex"] and data["variables"][0]["kind"] == "time":
+            if reference is not None:
+                raise ValueError("An edge is measured on one signal; pass initial and final levels if needed")
+            return {"signal": signal, **edge_time(axis, samples, kind, initial, final)}
+        raise ValueError("Bode measurements require AC data and edge measurements require transient data")
+
+    @server.server.tool()
+    @server.checked
+    def native_read_lab_meter(raw_path: str, signal: str, reference: str | None = None,
+                              start: float | None = None, stop: float | None = None) -> dict:
+        """Measure DC mean, AC RMS, true RMS, min/max and peak-to-peak from a simulated voltage or current waveform. An optional reference is subtracted sample by sample."""
+        data, axis, samples, reference_samples = measured_series(raw_path, signal, reference, start, stop)
+        variable = data["variables"][signal_index(data, signal)]
+        if data["complex"] or variable["kind"] not in ("voltage", "current"):
+            raise ValueError("Meter readings require a real voltage or current signal")
+        if len(data["rows"]) > 1 and data["variables"][0]["kind"] != "time":
+            raise ValueError("Meter readings require a transient waveform or one operating-point sample")
+        if reference is not None:
+            other = data["variables"][signal_index(data, reference)]
+            if other["kind"] != variable["kind"]:
+                raise ValueError("Signal and reference must have matching units")
+            samples = [a - b for a, b in zip(samples, reference_samples)]
+        span = axis[-1] - axis[0]
+        pairs = zip(axis, axis[1:], samples, samples[1:])
+        mean = math.fsum((b - a) * (u + v) / 2 for a, b, u, v in pairs) / span if span else samples[0]
+        centered = [sample - mean for sample in samples]
+        intervals = zip(axis, axis[1:], centered, centered[1:])
+        ac_power = math.fsum((b - a) * (u*u + u*v + v*v) / 3 for a, b, u, v in intervals) / span if span else 0.0
+        return {"signal": signal, "reference": reference, "unit": variable["unit"],
+                "dc": mean, "true_rms": math.hypot(mean, math.sqrt(ac_power)), "ac_rms": math.sqrt(ac_power),
+                "min": min(samples), "max": max(samples), "peak_to_peak": max(samples)-min(samples)}
+
+    @server.server.tool()
+    @server.checked
+    def native_export_lab_plot(raw_path: str, signal: str, reference: str | None = None,
+                               start: float | None = None, stop: float | None = None,
+                               output_path: str | None = None, overwrite: bool = False) -> CallToolResult:
+        """Plot a transient or DC sweep trace, or AC magnitude and phase. Omit output_path for inline PNG, or pass an absolute .png path."""
+        data, axis, samples, reference_samples = measured_series(raw_path, signal, reference, start, stop)
+        if data["complex"]:
+            gains, phases = response_vectors(axis, samples, reference_samples)
+            traces, x_label = [("Gain [dB]", gains), ("Phase [deg]", phases)], "Frequency [Hz]"
+        else:
+            if reference is not None:
+                other = data["variables"][signal_index(data, reference)]
+                if other["kind"] != data["variables"][signal_index(data, signal)]["kind"]:
+                    raise ValueError("Signal and reference must have matching units")
+                samples = [a - b for a, b in zip(samples, reference_samples)]
+            x, y = data["variables"][0], data["variables"][signal_index(data, signal)]
+            traces, x_label = [(f"{signal} [{y['unit'] or y['kind']}]", samples)], f"{x['name']} [{x['unit'] or x['kind']}]"
+        image = waveform_plot(axis, traces, x_label, log_axis=data["complex"],
+                              output_path=output_path, overwrite=overwrite)
+        metadata = {"plot": data["plot"], "signal": signal, "reference": reference, "points": len(axis)}
+        if output_path is not None:
+            return CallToolResult(content=[], structured_content={**metadata, "path": image})
+        return CallToolResult(content=[ImageContent(type="image", mime_type="image/png", data=image)],
+                              structured_content=metadata)
+
+    @server.server.tool()
+    @server.checked
+    def native_capture_lab_panel(component_ref: str, output_path: str | None = None,
+                                 overwrite: bool = False) -> CallToolResult:
+        """Capture the real open XSC oscilloscope, XFG generator or XMM multimeter dialog in the active Multisim project. Open the instrument panel first. Returns the visible instrument readout when available and a PNG."""
+        if not re.fullmatch(r"X(?:SC|FG|MM)[A-Za-z0-9_]+", component_ref, re.IGNORECASE):
+            raise ValueError("Use a specific XSC, XFG or XMM instrument reference")
+        with server.host.lock:
+            circuit = server.host.call("circuitState")
+            if sum(part["ref"].casefold() == component_ref.casefold() for part in circuit["components"]) != 1:
+                raise ValueError("Expected one matching instrument on the active sheet")
+            metadata, image = capture_panel(server.host.process.pid, component_ref, output_path, overwrite)
+        content = [ImageContent(type="image", mime_type="image/png", data=image)] if image else []
+        return CallToolResult(content=content, structured_content=metadata)
 
     server.server.remove_tool("native_open_copy")
     server.server.remove_tool("native_create_circuit")
@@ -416,7 +592,7 @@ def main() -> None:
             for key in ("handles_invalidated", "handle_generation", "id_map", "unresolved_ids"):
                 if key in netlist:
                     state[key] = netlist[key]
-        return state
+        return parameter_readback(state) if include_parameters else state
 
     server.server.remove_tool("native_check_netlist")
 

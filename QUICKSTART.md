@@ -251,6 +251,39 @@ python -m pip install --no-deps --only-binary=:all: -r requirements/com.txt
 python -m pip check
 ```
 
+### Lab instruments and schematic setup
+
+在完成网关安装后，从仓库根目录运行以下 PowerShell 命令。这里使用默认安装目录 `.install`。仪器配置需要 Node.js、编解码器和已保存的 `.ms14`。从网表生成原理图还需要本机模板包。
+
+After installing the gateway, run these PowerShell commands from the repository root. They assume the default `.install` directory. Instrument configuration requires Node.js, the codec, and a saved `.ms14` design. Schematic generation from a netlist also requires a local component pack.
+
+```powershell
+$runtime = (Resolve-Path .\.install).Path
+$codecRoot = Join-Path $runtime 'codec'
+npm install --prefix $codecRoot --ignore-scripts --no-audit --no-fund electronics-workbench-decoder@0.2.0
+$codec = Join-Path $codecRoot 'node_modules\electronics-workbench-decoder\dist'
+$env:MULTISIM_MCP_EWD = Join-Path $codec 'ewd.js'
+$env:MULTISIM_MCP_EWE = Join-Path $codec 'ewe.js'
+
+# Optional for instrument-only use / 只配置仪器时可跳过此段
+$comSource = Join-Path $runtime 'multisim-com-v1.3.1'
+$componentPack = Join-Path $runtime 'component-pack'
+git clone --depth 1 --branch v1.3.1 https://github.com/yxy050208/multisim-mcp.git $comSource
+& (Join-Path $runtime 'com\Scripts\python.exe') (Join-Path $comSource 'tools\bootstrap_local_component_pack.py') --output $componentPack
+```
+
+把下面的设置加到已有 `multisim.local.toml` 的 `[com.env]` 段，保留已有设置。填写上一步对应的绝对路径，再重新连接 MCP。保存工程后用 `com_list_lab_instruments` 检查可用字段，向 `com_configure_lab_instrument` 提供新副本的输出路径。用 `native_capture_lab_panel` 可以截取当前打开的真实仪器面板。
+
+Add the lines below to the existing `[com.env]` section of `multisim.local.toml`, using the absolute paths from the previous step. Retain the existing keys and reconnect the MCP client. Save the design before using `com_list_lab_instruments` to find available fields. Provide a new output path to `com_configure_lab_instrument`, then reopen that copy and use `native_capture_lab_panel` for a real instrument screenshot.
+
+```toml
+MULTISIM_MCP_EWD = 'C:\path\to\codec\dist\ewd.js'
+MULTISIM_MCP_EWE = 'C:\path\to\codec\dist\ewe.js'
+MULTISIM_MCP_TEMPLATE_DIR = 'C:\path\to\component-pack'
+```
+
+模板从已授权的本机 NI 样例生成并保留在本机。Generate the component pack from your licensed NI samples and keep it local.
+
 ### F5 input
 
 ```json

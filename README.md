@@ -1,8 +1,10 @@
-# multisim-mcp
+# Multisim MCP 模电实验版
 
 **简体中文** · [English](README.en.md)
 
 一个非官方的 NI Multisim 本地 MCP 集成，重点是让 AI 助手画出接线清楚、便于检查的原理图。支持编辑原生工程、运行交互仿真和数值分析。
+
+本分支基于 [Arthyra/multisim-mcp v0.8.0](https://github.com/Arthyra/multisim-mcp/tree/v0.8.0)，增加面向模电实验的直流扫描、波形测量和仪器工具。版本变更和实机验证见[更新记录](CHANGELOG.md)。
 
 [打开快速开始](QUICKSTART.md#简体中文)
 
@@ -16,7 +18,14 @@
 
 - **编辑原理图。** 从 Multisim 主数据库查找并放置指定型号的器件，保存可编辑的 `.ms14`，用原生网表核对电气连接。
 - **自动核对数字电路。** 运行 Multisim 的交互仿真（手动启动的快捷键是 F5），逐组拨动开关，在指定仿真时间后读取实际灯态并对照真值表，最后恢复开关原位。
-- **测电压、看波形。** 优先用 Native 后端运行直流工作点、瞬态或交流分析并读取结果。需要 COM 专用能力、跨后端复核或明确要求用 COM 时，可以把当前工程保存后交给 COM，网关会核对两个后端操作的是同一份文件。
+- **测电压、看波形。** 优先用 Native 后端运行直流工作点、直流扫描、瞬态或交流分析并读取结果。需要 COM 专用能力、跨后端复核或明确要求用 COM 时，可以把当前工程保存后交给 COM，网关会核对两个后端操作的是同一份文件。
+
+## 模电实验工具
+
+- `native_run_dc_sweep` 按原理图位号扫描独立电压源或电流源，输出 RAW 和 CSV。`native_run_parameter_sweep` 批量改变元件参数并在结束后恢复原值，长任务用 `native_experiment_status` 查询。
+- `native_measure_waveform` 读取峰峰值、频率、RMS 及指定频点的增益和相位。`native_measure_lab_response` 计算相对通带峰值的截止频率和带宽，或测量瞬态 10–90% 上升／下降时间。`native_read_lab_meter` 支持差分电压、电流和 RMS 读数，`native_export_lab_plot` 导出波形或波特图。
+- 先保存工程，再用 `com_list_lab_instruments` 查看仪器。`com_configure_lab_instrument` 把函数发生器或示波器设置写入新副本。打开这个副本后可用 `native_capture_lab_panel` 截取已打开的仪器窗口并读取可见的示波器游标文本。
+- 按网表生成原理图用 `com_create_schematic_from_netlist`。安装和配置编解码器及本地模板包的步骤见[仪器与原理图工具](QUICKSTART.md#lab-instruments-and-schematic-setup)。
 
 ## 兼容性与限制
 

@@ -22,9 +22,10 @@
 
 ## 模电实验工具
 
-- `native_run_dc_sweep` 按原理图位号扫描独立电压源或电流源，输出 RAW 和 CSV。`native_run_parameter_sweep` 批量改变元件参数并在结束后恢复原值，长任务用 `native_experiment_status` 查询。
+- `native_run_dc_sweep` 按原理图位号扫描独立电压源或电流源，输出 RAW 和 CSV。`native_start_experiment` 提交后台扫参，支持状态查询、取消、列表和重试。Native 与 COM 独立任务可以并行，单个工程会话仍串行，同一会话仅运行一个后台实验。服务重启后的实验需手动检查并重试，见[后台实验与并行](QUICKSTART.md#后台实验与并行)。
 - `native_measure_waveform` 读取峰峰值、频率、RMS 及指定频点的增益和相位。`native_measure_lab_response` 计算相对通带峰值的截止频率和带宽，或测量瞬态 10–90% 上升／下降时间。`native_read_lab_meter` 支持差分电压、电流和 RMS 读数，`native_export_lab_plot` 导出波形或波特图。
-- 先保存工程，再用 `com_list_lab_instruments` 查看仪器。`com_configure_lab_instrument` 把函数发生器或示波器设置写入新副本。打开这个副本后可用 `native_capture_lab_panel` 截取已打开的仪器窗口并读取可见的示波器游标文本。
+- `native_run_grapher` 运行保存的 AC、瞬态或参数扫描并截取原生结果页。`native_export_grapher` 可再次截取当前页。用 `native_configure_grapher_outputs` 选择信号。见[原生出图与万用表](QUICKSTART.md#native-grapher-and-multimeter)。
+- 先保存工程，再用 `com_list_lab_instruments` 查看仪器。`com_configure_lab_instrument` 把函数发生器、示波器或已有万用表的设置写入新副本。离线工程转换可用 com_decode_ms14_file 与 com_encode_ms14_file。打开副本后用 `native_capture_lab_panel` 截取真实面板，或用 `native_read_multimeter_panel` 读取万用表数值和单位。
 - 按网表生成原理图用 `com_create_schematic_from_netlist`。安装和配置编解码器及本地模板包的步骤见[仪器与原理图工具](QUICKSTART.md#lab-instruments-and-schematic-setup)。
 
 ## 兼容性与限制
@@ -40,7 +41,7 @@
 
 DeepSeek Harness 可通过仓库内的适配插件连接本机网关。安装和设置见 [Harness 适配插件](integrations/deepseek-harness/README.md)。
 
-[Multisim Native MCP v0.5.2](https://github.com/y-wi/multisim-native-mcp/tree/v0.5.2) 提供原生编辑、检查和仿真。[Multisim MCP v1.3.1](https://github.com/yxy050208/multisim-mcp/tree/v1.3.1) 提供 COM 数值分析。本项目在两者之上增加整图排版与布线、交互仿真的逐行真值表判定，以及同一文件的工程交接。
+[Multisim Native MCP v0.5.4](https://github.com/y-wi/multisim-native-mcp/tree/v0.5.4) 提供原生编辑、检查和仿真。[Multisim MCP v1.3.1](https://github.com/yxy050208/multisim-mcp/tree/v1.3.1) 提供 COM 数值分析。本项目在两者之上增加整图排版与布线、交互仿真的逐行真值表判定，以及同一文件的工程交接。
 
 ## 许可证
 

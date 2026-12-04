@@ -5,6 +5,50 @@ import unittest
 
 from multisim_unified_mcp.lab_analysis import bandwidth, edge_time, parameter_readback, response_vectors
 from multisim_unified_mcp.lab_instruments import configure_instrument, list_instruments
+from multisim_unified_mcp.lab_grapher import grapher_outputs
+from multisim_unified_mcp.lab_panels import parse_multimeter_value
+
+
+class GrapherSettingsTest(unittest.TestCase):
+    def setUp(self):
+        self.fields = [
+            {"path": ["NODES", "Nodes", index, key], "value": value}
+            for index, (name, flags) in enumerate((("$out", 4), ("$in", 0x301)))
+            for key, value in (("NAME", name), ("GROUP", flags))
+        ]
+
+    def test_output_replacement_preserves_other_flags(self):
+        self.assertEqual(grapher_outputs(self.fields), [
+            {"signal": "V(out)", "native_name": "$out", "selected": False},
+            {"signal": "V(in)", "native_name": "$in", "selected": True},
+        ])
+        self.assertEqual(grapher_outputs(self.fields, ["V(OUT)"]), [
+            {"path": ["NODES", "Nodes", 0, "GROUP"], "value": 0x304},
+            {"path": ["NODES", "Nodes", 1, "GROUP"], "value": 1},
+        ])
+        self.assertEqual(grapher_outputs(self.fields, ["$in"]), [])
+
+    def test_invalid_selection(self):
+        for outputs in ([], ["missing"], ["V(out)", "$out"]):
+            with self.subTest(outputs=outputs), self.assertRaises(ValueError):
+                grapher_outputs(self.fields, outputs)
+
+
+class MultimeterPanelTest(unittest.TestCase):
+    def test_reads_native_units(self):
+        for display, value, unit in (
+            ("223 Ohm", 223, "Ω"), ("-5.772 mA", -0.005772, "A"),
+            ("2,713 V", 2.713, "V"), ("1 MΩ", 1e6, "Ω"), ("-12 dB", -12, "dB"),
+        ):
+            with self.subTest(display=display):
+                measurement = parse_multimeter_value(display)
+                self.assertEqual(measurement["unit"], unit)
+                self.assertAlmostEqual(measurement["value"], value)
+
+    def test_unavailable_display(self):
+        for display in ("-----", "OL", "1e999 V", "2 mdB", "3 apples"):
+            with self.subTest(display=display):
+                self.assertIsNone(parse_multimeter_value(display))
 
 
 class LabAnalysisTest(unittest.TestCase):
@@ -81,3 +125,19 @@ class LabInstrumentTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             configure_instrument(self.codec, self.source, self.source, "XFG1", {"frequency_hz": 2500})
         self.assertEqual(self.source.read_bytes(), self.contents)
+
+    def test_saves_multimeter_settings_to_a_copy(self):
+        source = b"""<Project><InstrumentsData>
+<CSourceSymbolCollectNode CompLongName="&amp;ASCXMM1#1/test:">
+<InstrumentProperties><CDataElementMap><MapData>
+<Element Key="&amp;ASCNI_EWB_MEASUREMENT_MODE"><CDataElement Data="0" /></Element>
+<Element Key="&amp;ASCNI_EWB_SIGNAL_MODE"><CDataElement Data="0" /></Element>
+<Element Key="&amp;ASCNI_EWB_SHOW_WINDOW_STATUS"><CDataElement Data="0" /></Element>
+</MapData></CDataElementMap></InstrumentProperties>
+</CSourceSymbolCollectNode></InstrumentsData></Project>"""
+        self.source.write_bytes(source)
+        settings = {"measurement_mode_code": 2, "signal_mode_code": 1, "show_panel": True}
+        configure_instrument(self.codec, self.source, self.output, "XMM1", settings)
+        updated, = list_instruments(self.codec, self.output)["instruments"]
+        self.assertEqual(updated["settings"], settings)
+        self.assertEqual(self.source.read_bytes(), source)

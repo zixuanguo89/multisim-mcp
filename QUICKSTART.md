@@ -8,7 +8,7 @@
 
 - 64 位 Windows 上已安装并激活 32 位 NI Multisim。实机支持产品版本 `14.3.3.0`（Patch 3），可执行文件版本 `14.3.1500.0`，并且需要通过模块指纹校验。其他构建见[兼容性矩阵](#multisim-143-compatibility)。
 - 网关需要 64 位 Python 3.11 或以上，实测使用 3.13。两个后端需要 32 位 CPython 3.12。[Python 下载](https://www.python.org/downloads/windows/)
-- 安装时联网下载 [Native 0.5.2](https://github.com/y-wi/multisim-native-mcp/releases/tag/v0.5.2)、[COM 1.3.1](https://pypi.org/project/multisim-mcp/1.3.1/)和锁定的依赖。
+- 安装时联网下载 [Native 0.5.4](https://github.com/y-wi/multisim-native-mcp/releases/tag/v0.5.4)、[COM 1.3.1](https://pypi.org/project/multisim-mcp/1.3.1/)和锁定的依赖。
 
 ### 安装并连接
 
@@ -111,7 +111,7 @@
 
 - 64-bit Windows with an activated 32-bit NI Multisim installation. The tested product version is `14.3.3.0` (Patch 3), with executable file version `14.3.1500.0` and matching module fingerprints. See the [compatibility matrix](#multisim-143-compatibility) for other builds.
 - 64-bit Python 3.11 or later for the gateway (tested on 3.13) and 32-bit CPython 3.12 for both backends. [Python downloads](https://www.python.org/downloads/windows/)
-- Internet access to install the pinned [Native 0.5.2](https://github.com/y-wi/multisim-native-mcp/releases/tag/v0.5.2), [COM 1.3.1](https://pypi.org/project/multisim-mcp/1.3.1/), and runtime dependencies.
+- Internet access to install the pinned [Native 0.5.4](https://github.com/y-wi/multisim-native-mcp/releases/tag/v0.5.4), [COM 1.3.1](https://pypi.org/project/multisim-mcp/1.3.1/), and runtime dependencies.
 
 ### Install and connect
 
@@ -283,6 +283,67 @@ MULTISIM_MCP_TEMPLATE_DIR = 'C:\path\to\component-pack'
 ```
 
 模板从已授权的本机 NI 样例生成并保留在本机。Generate the component pack from your licensed NI samples and keep it local.
+
+### Native Grapher and multimeter
+
+**Grapher 原生出图**
+
+1. 用 `native_open_copy` 打开工程副本。用 `native_simulation_settings` 读取 `scope: "analysis"` 下的 `AC`、`TRAN` 或 `PSWEEP` 设置，再按返回的字段路径修改频率范围、每十倍频程点数、瞬态终止时间等。
+2. 用 `native_configure_grapher_outputs` 列出并选择信号，例如 `["V(in)", "V(out)"]`。对于已保存扫描器件及其参数的 `PSWEEP`，可用 `native_configure_grapher_sweep_values` 替换扫描值，单位为 SI。
+3. 用 `native_run_grapher` 运行并取得新结果页。传绝对 `.png` 路径就保存文件，省略路径就返回 MCP 图片。`native_export_grapher` 可再次截取当前页，无需重跑。PNG 来自 Multisim 原生窗口。当前支持中英文界面，并校验本机 Grapher 和分析模块指纹。
+
+**XMM 万用表**
+
+对已有 XMM 的保存工程，调用 `com_configure_lab_instrument` 把 `{"measurement_mode_code":2,"signal_mode_code":1,"show_panel":true}` 写入新副本。实机确认该组合打开 Ω/DC 面板。文件转换可在不启动 Multisim 时进行。com_decode_ms14_file 将绝对路径的 .ms14 解码为 XML，com_encode_ms14_file 从 XML 生成 .ms14。已有输出文件需显式设置 overwrite=true。修改 XML 后先在 Multisim 中打开副本检查。用 `native_open_copy` 打开该副本，再调用 `native_control_interactive` 的 `start`。用 `native_read_multimeter_panel` 取数值和单位，`ready: false` 表示显示还未更新。需要图时用 `native_capture_lab_panel`，测完调用 `stop`。
+
+也可直接调用 `native_split_wire` 添加导线分叉接点，或调用 `native_configure_sheet_display` 设置原理图显示。空白图纸新放虚拟仪器、从空白预设选择扫描器件、切换 Grapher 历史结果页、设置坐标轴范围和游标仍需原生界面操作。
+
+For native plots, open a working copy with `native_open_copy`. Read and update the saved analysis with `native_simulation_settings`, select signals with `native_configure_grapher_outputs`, and call `native_run_grapher`. If a parameter sweep already names a device and parameter, set its SI values with `native_configure_grapher_sweep_values`. The tools capture the real Grapher window as a PNG, inline or to an absolute path. Use `native_export_grapher` to recapture the selected result page.
+
+For an existing XMM, save the settings above to a new copy with `com_configure_lab_instrument`. Reopen it, start interactive simulation, and read the live value with `native_read_multimeter_panel`. Capture the panel with `native_capture_lab_panel` if needed, then stop the simulation. Adding virtual instruments to a blank sheet, selecting a sweep device in a blank preset, switching result tabs, and controlling Grapher axes or cursors still require the editor interface.
+
+### 正式实验模电仿真规划
+
+依据《实验内容（模电部分）》的三个实验。以下是操作规划。
+
+| 实验 | MCP 工作流 |
+| --- | --- |
+| 共源极放大器 | 用 `native_get_model` 读出 MOS_N 的本机模型名，用 `native_set_model_text` 保留模型名并设置 VTO、KP。先核对模型的 W/L 和讲义对 Kn 的定义。用 `native_run_analysis` 取工作点，必要时以 Rd 压降除以阻值求漏极电流。瞬态设置为 5 个周期并测 Vout 峰峰值。AC 按 1 Hz 至 100 MHz、decade、10 点／十倍频程及线性纵轴设置。用 `native_run_grapher` 得到原生图，随后用 `native_export_grapher(region=…)` 分别截取幅度和相位。用 `native_measure_lab_response` 取下限截止频率。 |
+| 共源极输入、输出电阻 | 放置 VOLTMETER、AMMETER 的具体库型号和 DIPSW1。保存后用 `com_configure_ac_indicators` 写入交流模式。打开副本并启动交互仿真后，用 `native_set_lab_dip_switch` 控制负载。在接入和断开负载两个状态下分别等待稳定，再用 `native_read_schematic_meter` 读取表计，按讲义公式计算。需要用波形复核时，用 `native_read_lab_meter` 取稳定窗口的 AC RMS。 |
+| 二阶巴特沃兹低通 | 配置 AC_VOLTAGE 的峰值、频率和独立 AC 幅值。瞬态按表格取 1、10、20、30、40 kHz 并测稳态峰峰值，正文只列到 30 kHz。按 1 Hz 至 100 kHz、decade、10 点／十倍频程及线性纵轴取得原生 AC 图。用 `native_measure_waveform` 的 `value_at`、`magnitude` 或 `phase_deg` 读指定游标位置，用 `native_measure_lab_response` 读转折点，再对改设为 10 kHz 的电容组合复查。 |
+| RC 正弦波发生器 | 用 `native_configure_capacitor_initial_voltage` 把 C1 的初值设为 4 V。瞬态选 `IC=uic`，TSTOP 设为 0.01 s，讲义图给出 TMAX 为 10 µs。保留默认运放模型，用原生 Grapher 出图并测峰峰值和频率。修改选频网络后用同样方法验证 2 kHz。 |
+
+需要原生游标图时，先运行 Grapher，再用 `native_set_grapher_cursors` 打开并在当前模拟曲线上定位两个游标。传入 `positions` 指定秒或 Hz。用 `native_export_grapher` 导出有标记的曲线，用 `native_export_grapher_cursor_table` 单独导出 Multisim 的游标表。需要结构化数值时，`native_read_waveform_cursors` 可从 RAW 读取两个位置的插值和坐标差。
+
+在交互仿真中调用 `native_read_schematic_meter` 读取原理图上 stock VOLTMETER 或 AMMETER 的实际标签读数。返回量值为 V 或 A，同时带 AC/DC 模式。交流表在模拟时间推进后才会刷新，`ready: false` 表示等待期间没有得到原生更新。切换 DIPSW1 后要等电路稳定，再读取下一次更新。
+
+共源极实验的 Vin 图中标为 1 mVpk，正文写 1 mV 峰峰值。两处单位定义不同，实际运行前要确认采用哪一个时域幅值。AC 小信号幅值按正文单独设为 1 mV。
+
+### 后台实验与并行
+
+长时间参数优化使用 `native_start_experiment` 提交后台任务，立即取得 ID。用 `native_experiment_status` 或 `native_list_experiments` 查看进度和结果；用 `native_cancel_experiment` 停止任务并等待参数恢复。失败的任务可用 `native_retry_experiment` 从保存的工程副本重试。
+
+单项瞬态、AC 或工作点分析可用 `native_start_analysis` 启动，用 `native_analysis_status` 查询，用 `native_control_analysis` 暂停、恢复或停止。多阶段设计流程使用 `native_run_workflow`，并用 `native_workflow_status` 和 `native_control_workflow` 查询、取消或恢复。短分析仍可用同步工具 `native_run_analysis` 或 `native_run_parameter_sweep`。
+
+一个 Native 工程会话同一时间只运行一个实验。后台实验运行时，状态查询和取消可继续处理；Native 与 COM 各自独立的工作可以并行，单个后端的工程操作仍按序保护。当前 Native 0.5.4 能保存实验记录，但服务重启后会将运行中的扫参任务标记为中断，检查记录后可手动重试。原生多阶段工作流保留阶段记录，支持从最近成功阶段恢复。它尚未具备 yxy 队列的自动重排队和崩溃隔离。
+
+For long parameter sweeps, submit with `native_start_experiment` and keep its ID. Poll with `native_experiment_status` or `native_list_experiments`, cancel with `native_cancel_experiment`, and retry a failed run from its saved circuit copy with `native_retry_experiment`.
+
+Start transient, AC, or operating point analyses with `native_start_analysis`, inspect them with `native_analysis_status`, and pause, resume, or stop with `native_control_analysis`. Use `native_run_workflow` for a multi-stage design task, with `native_workflow_status` and `native_control_workflow` for monitoring, cancellation, or resumption. Short synchronous calls remain available.
+
+Each Native editor session runs one experiment at a time. Status and cancellation calls can proceed while it runs, and independent Native and COM work can run concurrently. Operations on the same backend remain serialized. Native 0.5.4 persists experiment records but marks active jobs interrupted after a service restart. Inspect and retry those records manually.
+
+### Persistent job queue
+
+用 `submit_job` 提交保存过的 `.ms14` 文件、工具名和工具参数。任务使用自己的输入快照与输出目录。用 `get_job`、`list_jobs`、`cancel_job` 或 `retry_job` 管理任务。网关恢复后会重新运行中断的任务，每次运行产生独立的产物目录。用 `MULTISIM_UNIFIED_JOB_DIR` 设置存储路径。
+
+设置网关环境变量 `MULTISIM_UNIFIED_TOOL_PROFILE=daily` 可缩短工具发现列表，保留常用编辑、仿真和后台作业入口。
+
+队列同时可处理一个 Native 作业和三个离线作业。Native Multisim 有单编辑器启动限制，先关闭正在使用的 Multisim 编辑器再提交 Native 后台作业。COM 参数、容差、温度、蒙特卡洛扫描和自动验收报告走 `com_submit_experiment_sweep` 或 `com_submit_circuit_experiment`，用 `com_get_experiment_job` 等工具管理。该 COM 队列由上游单 worker 调度。
+
+离线队列支持 XML 解码、元件位置与参数修改、原理图美化、SPICE 导出和 ngspice 仿真。ngspice 需要本机可执行程序，可通过 `MULTISIM_MCP_NGSPICE` 配置。编解码需要 Node.js 和前述编解码器。需要自定义 ASCII 临时目录时设置 `MULTISIM_MCP_WORKDIR`。
+
+On Linux, install the pinned COM Python package both in the Linux frontend and in a licensed Wine prefix with 32-bit Python. Use the Linux Python for `[com].command` and set `[com.env].MULTISIM_MCP_WORKER_PYTHON` to the absolute path to `tools/wine-com-worker.sh`. Set `MSIM_WINE_PREFIX`, `MSIM_WINE_PYTHON` and, if necessary, `MSIM_WINE_DISPLAY` in the same environment. Use Windows paths for direct COM project operations and local Linux paths for offline tools. This bridge requires a running Wine display. Native editor tooling remains a Windows backend.
 
 ### F5 input
 

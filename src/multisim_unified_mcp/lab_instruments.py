@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import math
+from os import link
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
@@ -46,7 +47,11 @@ _FIELDS = {
         "cursor_2_s": Field("CURRENTDISPLAYDATA_CURSORPOS_1", "cursor"),
         "show_panel": _SHOW,
     },
-    "XMM": {"show_panel": _SHOW},
+    "XMM": {
+        "measurement_mode_code": Field("MEASUREMENT_MODE", "integer", 0, 3),
+        "signal_mode_code": Field("SIGNAL_MODE", "integer", 0, 1),
+        "show_panel": _SHOW,
+    },
 }
 
 
@@ -169,3 +174,54 @@ def configure_instrument(codec, source_path, output_path, component_ref, setting
         # A Windows rename within the same volume refuses to replace an existing destination.
         staged.rename(destination)
     return {"output_path": str(destination), "before": before, "after": after}
+
+
+def configure_ac_indicators(codec, source_path, output_path, component_refs):
+    """Write the stock schematic indicators' numeric mode and display label."""
+    from multisim_mcp.native_xml import parse_native_xml, write_native_xml
+
+    source, destination = _project_path(source_path), _project_path(output_path)
+    if destination.exists():
+        raise FileExistsError("Use a new output .ms14 path")
+    refs = [ref.strip().casefold() for ref in component_refs]
+    if not refs or not all(refs) or len(set(refs)) != len(refs):
+        raise ValueError("Provide distinct indicator references")
+
+    def select(tree, ref):
+        matches = [component for component in tree.iter("CiComponent")
+                   if component.get("LocalName", "").removeprefix("&ASC").casefold() == ref]
+        if len(matches) != 1:
+            raise ValueError(f"Expected one saved component named {ref}")
+        attrs = matches[0].find("Attributes")
+        library = attrs.findall("./Item/CiaCollString/strings/Item")
+        if not library or library[0].get("Value") not in {"&ASCVOLTMETER", "&ASCAMMETER"}:
+            raise ValueError(f"{ref} must be a stock VOLTMETER or AMMETER")
+        parameters = attrs.find("./Item/CiaParamList")
+        values = parameters.findall("./doubles/Item")
+        labels = parameters.findall("./strings/Item")
+        if len(values) != 3 or len(labels) != 2 or labels[1].get("Value") not in {"&ASCDC", "&ASCAC"}:
+            raise ValueError(f"Unsupported native indicator record for {ref}")
+        return values[2], labels[1]
+
+    with TemporaryDirectory(prefix="multisim-ac-indicators-", dir=destination.parent) as directory:
+        root = Path(directory)
+        original, staged, xml = root / "source.ms14", root / "configured.ms14", root / "configured.xml"
+        shutil.copy2(source, original)
+        tree = parse_native_xml(codec.decode(str(original))["xml"])
+        for ref in refs:
+            mode, label = select(tree, ref)
+            mode.set("Value", "1")
+            label.set("Value", "&ASCAC")
+        write_native_xml(tree, xml)
+        codec.encode(str(xml), str(staged))
+        readback = parse_native_xml(codec.decode(str(staged))["xml"])
+        for ref in refs:
+            mode, label = select(readback, ref)
+            if float(mode.get("Value")) != 1 or label.get("Value") != "&ASCAC":
+                raise RuntimeError(f"AC indicator settings failed verification for {ref}")
+        before_templates = [item.get("String") for item in tree.iter("CiaSpiceTmpltExprt")]
+        after_templates = [item.get("String") for item in readback.iter("CiaSpiceTmpltExprt")]
+        if before_templates != after_templates:
+            raise RuntimeError("The encoded project changed saved SPICE templates")
+        link(staged, destination)
+    return {"output_path": str(destination), "component_refs": component_refs, "mode": "AC"}

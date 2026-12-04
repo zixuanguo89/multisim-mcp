@@ -1,5 +1,21 @@
 # 更新记录 · Changelog
 
+## v0.8.2-lab.1
+
+- 支持原生 Grapher 游标定位和游标表导出，以及读取交互仿真中的原理图表计。保存交流表模式时保留多行 SPICE 模板。
+
+- 网关可选择 Grapher 输出、更新已保存的器件扫描值、运行原生 AC／瞬态／参数扫描，并取得原生结果页 PNG。开放导线分叉、图纸显示与分析设置。
+- 支持配置现有 XMM 的保存设置并读取真实万用表面板。实机验证覆盖每十倍频程 10／100／1000 点的四电容扫描、600 µs 的 RLC 瞬态及电阻扫描、223 Ω 的万用表读数。
+- Run saved AC, transient, and parameter sweeps in Grapher, select traces, and capture native PNGs. The gateway also exposes wire splitting, sheet display, and analysis settings.
+- Configure existing XMM instruments and read the live panel. Real Multisim checks covered four capacitances at 10, 100, and 1000 points per decade, a 600 µs RLC transient and resistance sweep, and a 223 Ω meter reading.
+- 开放 Native 后台分析、参数实验及可恢复多阶段工作流。状态、取消、重试和恢复接口已接通。Native 与 COM 独立任务可并行，运行中的任务可继续查询和控制。
+- Add offline .ms14-to-XML decoding and XML-to-.ms14 encoding with absolute-path and overwrite guards.
+- Expose Native background experiment submission, listing, status, cancellation, and retry. Native and COM sessions are independently serialized, so unrelated work can proceed concurrently and an active experiment can still be monitored or cancelled.
+- 新增隔离作业队列。网关重启后自动重新排队未完成作业，同机支持一个 Native 作业与三个离线作业并行。开放 COM 持久实验队列，以及参数、容差、温度和蒙特卡洛扫描。
+- 加入中文路径桥接、离线工程编辑、美化、SPICE 导出和 ngspice 仿真。安装器默认使用 Native 0.5.4，另提供 Linux/Wine COM 桥接。Wine 桥接尚未实机验收。
+- Durable jobs recover on gateway restart and can run one Native job alongside three offline jobs. The COM gateway exposes durable experiment and sweep submission, including parameter, tolerance, temperature, and Monte Carlo modes.
+- Offline tools cover Unicode paths, schematic editing and beautification, SPICE export, and ngspice. The installer pins Native 0.5.4. Linux/Wine COM bridge support is experimental.
+
 ## v0.8.1-lab.1
 
 模电实验预发布版，基于 [Arthyra/multisim-mcp v0.8.0](https://github.com/Arthyra/multisim-mcp/tree/v0.8.0)。Python 包版本为 `0.8.1a1`。

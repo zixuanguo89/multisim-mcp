@@ -15,8 +15,8 @@ function logicSymbol(ref, model) {
   return ptr(found.id);
 }
 
-function logicSwitch(ref, tree) {
-  const symbol = logicSymbol(ref, "INTERACTIVE_DIGITAL_CONSTANT");
+function logicSwitch(ref, tree, model = "INTERACTIVE_DIGITAL_CONSTANT") {
+  const symbol = logicSymbol(ref, model);
   const mouse = method("Od101dll.dll", "?GetMouseInteractInterface@CIITSymbolComp@@",
     "pointer", ["pointer"])(symbol);
   if (mouse.isNull()) throw new Error("Switch has no runtime interaction interface: " + ref);
@@ -46,6 +46,62 @@ function applyLogicInput({ref, tree, mouse, instrument, getState, previous}, sta
 
 editorHandlers.setLogicInput = ({ref, state}) => {
   return applyLogicInput(logicSwitch(ref, logicTree(true)), state);
+};
+
+editorHandlers.setLabDipSwitch = ({ref, closed}) => {
+  // The DIPSW1 template uses animation state 1 to close its current-controlled contact.
+  const result = applyLogicInput(logicSwitch(ref, logicTree(true), "DIPSW1"), Number(closed));
+  return {...result, closed: result.state === 1};
+};
+
+// Subscribe to the numeric value that NI applies to the animated label.
+const labMeterSamples = new Map();
+let labMeterHook = null;
+editorHandlers.labIndicatorReadout = ({ref, watch_id}) => {
+  const found = component(ref);
+  const info = parameterInfo({ref: found.id});
+  const family = info.info[0];
+  if (!["AMMETER", "VOLTMETER"].includes(family)) throw new Error("Select a stock schematic meter");
+  const symbol = ptr(found.id).toString();
+  if (!labMeterHook) {
+    const fn = Process.getModuleByName("interact.dll").getExportByName(
+      "?ApplyAnimationTextToComponent@CInteractiveComponentInstrument@@IAEXIJNABV?$CStringT@_WV?$StrTraitMFC_DLL@_WV?$ChTraitsCRT@_W@ATL@@@@@ATL@@PAVCommands@@@Z");
+    const ownerComp = method("interact.dll", "?OwnerComp@CInteractiveComponentInstrument@@EAEPAVCODSymbolComp@@XZ",
+      "pointer", ["pointer"]);
+    labMeterHook = Interceptor.attach(fn, {
+      onEnter() {
+        // OwnerComp is exported as the interaction-interface thunk at +0x38.
+        const owner = ownerComp(this.context.ecx.add(0x38));
+        if (owner.isNull()) return;
+        const entry = labMeterSamples.get(owner.toString());
+        if (entry) {
+          const value = this.context.esp.add(12).readDouble();
+          if (Number.isFinite(value)) {
+            entry.value = value;
+            entry.samples += 1;
+          }
+        }
+      },
+    });
+  }
+  let entry = labMeterSamples.get(symbol);
+  if (!entry || entry.watch_id !== watch_id) {
+    if (labMeterSamples.size >= 64) labMeterSamples.clear();
+    entry = {watch_id, samples: 0, value: null};
+    labMeterSamples.set(symbol, entry);
+  }
+  return {ref, unit: family === "AMMETER" ? "A" : "V", mode: info.parameters[2].value === 1 ? "AC" : "DC",
+          samples: entry.samples, value: entry.value};
+};
+
+editorHandlers.labStopIndicatorWatch = ({watch_id}) => {
+  for (const [owner, entry] of labMeterSamples)
+    if (entry.watch_id === watch_id) labMeterSamples.delete(owner);
+  if (!labMeterSamples.size && labMeterHook) {
+    labMeterHook.detach();
+    labMeterHook = null;
+  }
+  return {};
 };
 
 function readLogicIndicators(refs, tree) {

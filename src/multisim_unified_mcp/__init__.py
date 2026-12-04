@@ -6,6 +6,7 @@ import argparse
 import asyncio
 from importlib.metadata import version
 import json
+import os
 from pathlib import Path
 import sys
 import tomllib
@@ -21,6 +22,7 @@ from .backends import Backend, start_backends
 from .f5_cases import VERIFY_F5_TOOL, verify_f5_cases
 from .handoff import HANDOFF_TOOL, handoff_to_com
 from .logic_cases import VERIFY_LOGIC_TOOL, verify_logic_cases
+from .jobs import JobQueue, OUTPUTS
 
 
 TOOLS = {
@@ -40,6 +42,7 @@ TOOLS = {
         "native_move_component",
         "native_move_component_label",
         "native_connect_endpoints",
+        "native_split_wire",
         "native_label_wire",
         "native_add_text",
         "native_delete_object",
@@ -52,15 +55,26 @@ TOOLS = {
         "native_save_copy",
         "native_close_copy",
         "native_control_interactive",
+        "native_start_analysis",
+        "native_analysis_status",
+        "native_control_analysis",
         "native_configure_interactive",
+        "native_configure_sheet_display",
+        "native_simulation_settings",
         "native_interactive_status",
         "native_export_interactive_image",
         "native_capture_lab_panel",
+        "native_read_multimeter_panel",
         "native_set_logic_input",
+        "native_set_lab_dip_switch",
+        "native_read_schematic_meter",
         "native_read_logic_indicators",
         "native_open_copy",
         "native_get_parameters",
+        "native_get_model",
+        "native_set_model_text",
         "native_set_parameter",
+        "native_configure_capacitor_initial_voltage",
         "native_check_netlist",
         "native_check_layout",
         "native_plan_wire_route",
@@ -84,11 +98,30 @@ TOOLS = {
         "native_measure_waveform",
         "native_verify_waveform",
         "native_measure_lab_response",
+        "native_read_waveform_cursors",
         "native_read_lab_meter",
         "native_export_lab_plot",
+        "native_configure_grapher_outputs",
+        "native_configure_grapher_sweep_values",
+        "native_run_grapher",
+        "native_export_grapher",
+        "native_set_grapher_cursors",
+        "native_export_grapher_cursor_table",
         "native_run_parameter_sweep",
+        "native_run_workflow",
+        "native_prepare_components",
+        "native_session_changes",
+        "native_get_connectivity",
+        "native_resolve_signal",
+        "native_plot_waveform",
+        "native_decode_seven_segment",
+        "native_workflow_status",
+        "native_control_workflow",
+        "native_start_experiment",
         "native_experiment_status",
+        "native_list_experiments",
         "native_cancel_experiment",
+        "native_retry_experiment",
         "native_export_experiment_report",
     ),
     "com": (
@@ -105,9 +138,38 @@ TOOLS = {
         "run_dc_operating_point",
         "report_netlist",
         "decode_ms14",
+        "decode_ms14_file",
+        "encode_ms14_file",
         "create_schematic_from_netlist",
         "list_lab_instruments",
         "configure_lab_instrument",
+        "configure_ac_indicators",
+        "submit_circuit_experiment",
+        "submit_experiment_sweep",
+        "get_experiment_job",
+        "list_experiment_jobs",
+        "cancel_experiment_job",
+        "retry_experiment_job",
+        "plan_experiment_sweep",
+        "submit_design_optimization",
+        "submit_global_optimization",
+        "submit_natural_engineering_job",
+        "register_experiment_artifacts",
+        "register_sweep_artifacts",
+        "measure_experiment",
+        "verify_experiment_requirements",
+        "export_formal_experiment_report",
+        "export_experiment_artifact",
+        "compare_experiment_backends",
+        "compare_design_variants",
+        "plan_design_options",
+        "submit_autonomous_correction",
+        "export_ms14_spice",
+        "simulate_ms14",
+        "beautify_schematic",
+        "list_component_positions",
+        "set_component_positions",
+        "update_component_params",
     ),
 }
 
@@ -115,6 +177,21 @@ REQUIRED_TOOLS = {
     "native": ("native_runtime_status", "native_open_circuit", "native_get_circuit_state"),
     "com": ("runtime_status", "connect", "open_circuit"),
 }
+
+DAILY_TOOLS = frozenset("""
+    native_open_copy native_create_circuit native_close_copy native_save_copy
+    native_get_circuit_state native_search_library native_place_component native_edit_batch
+    native_check_netlist native_check_layout native_plan_sheet_layout native_apply_layout_plan
+    native_export_image native_run_grapher native_run_analysis native_read_waveform
+    native_measure_waveform native_start_experiment native_experiment_status native_cancel_experiment
+    native_list_experiments native_retry_experiment native_verify_f5_cases native_configure_grapher_outputs
+    native_configure_grapher_sweep_values native_read_multimeter_panel native_capture_lab_panel
+    native_set_grapher_cursors native_export_grapher_cursor_table native_set_lab_dip_switch
+    native_read_schematic_meter com_configure_ac_indicators
+    com_open_circuit com_disconnect com_run_transient com_simulate_ms14 com_export_ms14_spice
+    com_beautify_schematic com_submit_circuit_experiment com_submit_experiment_sweep
+    com_get_experiment_job com_list_experiment_jobs com_cancel_experiment_job com_retry_experiment_job
+""".split())
 
 WORKFLOW_TOOLS = {
     VERIFY_F5_TOOL.name: {
@@ -186,6 +263,26 @@ async def serve(backends: dict[str, Backend]) -> None:
             "description": f"{VERIFY_F5_TOOL.description} {VERIFICATION_GUIDANCE}",
         })
         builtins = {tool.name: tool for tool in (STATUS_TOOL, HANDOFF_TOOL, VERIFY_LOGIC_TOOL, f5_tool)}
+        root = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "multisim-unified-mcp" / "jobs"
+        queue = JobQueue(os.environ.get("MULTISIM_UNIFIED_JOB_DIR") or root, backends)
+        job_id = {"job_id": {"type": "string"}}
+        job_tools = {
+            "submit_job": ("Queue an isolated Native or offline job from a saved MS14 snapshot.", {
+                "tool": {"type": "string", "enum": list(OUTPUTS)},
+                "source_path": {"type": "string"}, "arguments": {"type": "object"},
+                "timeout": {"type": "integer", "minimum": 1, "maximum": 7200},
+            }, ["tool", "source_path"]),
+            "get_job": ("Read a durable job and its result.", job_id, ["job_id"]),
+            "cancel_job": ("Cancel a queued or running job.", job_id, ["job_id"]),
+            "retry_job": ("Queue a new attempt for a failed, cancelled or timed out job.", job_id, ["job_id"]),
+            "list_jobs": ("List recently submitted durable jobs.", {
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+            }, []),
+        }
+        for name, (description, properties, required) in job_tools.items():
+            builtins[name] = types.Tool(name=name, description=description, input_schema={
+                "type": "object", "properties": properties, "required": required, "additionalProperties": False,
+            })
         routes = {
             name if role == "native" else f"com_{name}": (backends[role], name)
             for role, names in TOOLS.items() for name in names
@@ -212,15 +309,47 @@ async def serve(backends: dict[str, Backend]) -> None:
                 "description": f"{layout_tool.description or ''} {LAYOUT_REVIEW_GUIDANCE}".strip(),
             })
 
-        call_lock = asyncio.Lock()
+        # One document session per backend stays serialized. Native and COM
+        # sessions are independent and can make progress at the same time.
+        backend_locks = {role: asyncio.Lock() for role in backends}
+        daily_profile = os.environ.get("MULTISIM_UNIFIED_TOOL_PROFILE") == "daily"
+        native_job_controls = {
+            "native_experiment_status", "native_list_experiments", "native_cancel_experiment",
+            "native_analysis_status", "native_control_analysis", "native_workflow_status",
+        }
+        independent_com = {
+            "submit_circuit_experiment", "submit_experiment_sweep", "submit_design_optimization",
+            "submit_global_optimization", "submit_natural_engineering_job", "plan_experiment_sweep",
+            "submit_autonomous_correction", "plan_design_options",
+            "get_experiment_job", "list_experiment_jobs", "cancel_experiment_job", "retry_experiment_job",
+            "decode_ms14_file", "encode_ms14_file", "configure_ac_indicators",
+            "list_component_positions", "set_component_positions",
+            "update_component_params", "export_ms14_spice", "simulate_ms14", "beautify_schematic",
+        }
 
         async def list_tools(_context, _params):
             # Keep the schemas discovered at startup valid for the entire session,
             # including for clients that cache tools/list.
-            return types.ListToolsResult(tools=[*builtins.values(), *tools.values()])
+            visible = tools.values()
+            if daily_profile:
+                visible = [tool for tool in visible if tool.name in DAILY_TOOLS]
+            return types.ListToolsResult(tools=[*builtins.values(), *visible])
 
         async def call_tool(_context, params):
             arguments = params.arguments or {}
+            if params.name in job_tools:
+                actions = {
+                    "submit_job": lambda: queue.submit(arguments["tool"], arguments["source_path"],
+                                                       arguments.get("arguments", {}), arguments.get("timeout", 600)),
+                    "get_job": lambda: queue.status(arguments["job_id"]),
+                    "cancel_job": lambda: queue.cancel(arguments["job_id"]),
+                    "retry_job": lambda: queue.retry(arguments["job_id"]),
+                    "list_jobs": lambda: queue.list(arguments.get("limit", 50)),
+                }
+                try:
+                    return tool_result(await asyncio.to_thread(actions[params.name]))
+                except (ValueError, KeyError, OSError, RuntimeError) as error:
+                    return tool_result({"error": str(error)}, is_error=True)
             if params.name == STATUS_TOOL.name:
                 probes = await asyncio.gather(*(backend.ping(timeout=0.5) for backend in backends.values()))
                 statuses = {}
@@ -229,47 +358,67 @@ async def serve(backends: dict[str, Backend]) -> None:
                     statuses[name] = {**state, "reachable": responded and state["available"]}
                 return tool_result(statuses)
             # Both backends work on stateful Multisim sessions.
-            async with call_lock:
-                try:
-                    if params.name == HANDOFF_TOOL.name:
-                        return tool_result(await handoff_to_com(backends["native"], backends["com"], arguments))
-                    for role, required in WORKFLOW_TOOLS.get(params.name, {}).items():
-                        backend = backends[role]
-                        missing = [name for name in required if not backend.supports(name)]
-                        if missing:
-                            return tool_result({
-                                "error": f"{role} workflow tools unavailable", "backend": role,
-                                "stage": backend.stage, "missing_tools": missing,
-                                "code": "tool_unavailable" if backend.available() else "backend_unavailable",
-                            }, is_error=True)
-                    if params.name == VERIFY_LOGIC_TOOL.name:
-                        return tool_result(await verify_logic_cases(backends["com"], arguments))
-                    if params.name == VERIFY_F5_TOOL.name:
-                        return tool_result(await verify_f5_cases(backends["native"], arguments))
-                except (ValidationError, ValueError) as error:
-                    return tool_result({"error": str(error), "code": "invalid_arguments"}, is_error=True)
-                if params.name not in routes:
-                    return tool_result({"error": f"Unknown tool: {params.name}"}, is_error=True)
+            if params.name == HANDOFF_TOOL.name:
+                async with backend_locks["native"], backend_locks["com"]:
+                    return await dispatch(params, arguments)
+            if params.name in WORKFLOW_TOOLS:
+                role = next(iter(WORKFLOW_TOOLS[params.name]))
+                async with backend_locks[role]:
+                    return await dispatch(params, arguments)
+            lock = None
+            if params.name in routes:
                 backend, upstream = routes[params.name]
-                if not backend.available():
-                    return tool_result({
-                        "error": f"{backend.name} backend unavailable ({backend.stage})",
-                        "code": "backend_unavailable", "backend": backend.name, "stage": backend.stage,
-                    }, is_error=True)
-                if params.name not in tools:
-                    return tool_result({
-                        "error": f"{backend.name} backend does not offer {upstream}",
-                        "code": "tool_unavailable", "backend": backend.name, "stage": backend.stage,
-                    }, is_error=True)
-                try:
-                    # Do not release the shared lock while a dispatched write is in flight.
-                    with CancelScope(shield=True):
-                        return await backend.call_tool(upstream, params.arguments, read_timeout_seconds=600)
-                except (RuntimeError, MCPError, TimeoutError) as error:
-                    code = "backend_call_failed" if backend.available() else "backend_unavailable"
-                    return tool_result({
-                        "error": str(error), "backend": backend.name, "stage": backend.stage, "code": code,
-                    }, is_error=True)
+                if (backend.name == "native" and upstream == "native_control_workflow"
+                        and arguments.get("action") == "cancel"):
+                    return await dispatch(params, arguments)
+                independent = native_job_controls if backend.name == "native" else independent_com
+                if upstream not in independent:
+                    lock = backend_locks[backend.name]
+            if lock is None:
+                return await dispatch(params, arguments)
+            async with lock:
+                return await dispatch(params, arguments)
+
+        async def dispatch(params, arguments):
+            try:
+                if params.name == HANDOFF_TOOL.name:
+                    return tool_result(await handoff_to_com(backends["native"], backends["com"], arguments))
+                for role, required in WORKFLOW_TOOLS.get(params.name, {}).items():
+                    backend = backends[role]
+                    missing = [name for name in required if not backend.supports(name)]
+                    if missing:
+                        return tool_result({
+                            "error": f"{role} workflow tools unavailable", "backend": role,
+                            "stage": backend.stage, "missing_tools": missing,
+                            "code": "tool_unavailable" if backend.available() else "backend_unavailable",
+                        }, is_error=True)
+                if params.name == VERIFY_LOGIC_TOOL.name:
+                    return tool_result(await verify_logic_cases(backends["com"], arguments))
+                if params.name == VERIFY_F5_TOOL.name:
+                    return tool_result(await verify_f5_cases(backends["native"], arguments))
+            except (ValidationError, ValueError) as error:
+                return tool_result({"error": str(error), "code": "invalid_arguments"}, is_error=True)
+            if params.name not in routes:
+                return tool_result({"error": f"Unknown tool: {params.name}"}, is_error=True)
+            backend, upstream = routes[params.name]
+            if not backend.available():
+                return tool_result({
+                    "error": f"{backend.name} backend unavailable ({backend.stage})",
+                    "code": "backend_unavailable", "backend": backend.name, "stage": backend.stage,
+                }, is_error=True)
+            if params.name not in tools:
+                return tool_result({
+                    "error": f"{backend.name} backend does not offer {upstream}",
+                    "code": "tool_unavailable", "backend": backend.name, "stage": backend.stage,
+                }, is_error=True)
+            try:
+                with CancelScope(shield=True):
+                    return await backend.call_tool(upstream, params.arguments, read_timeout_seconds=600)
+            except (RuntimeError, MCPError, TimeoutError) as error:
+                code = "backend_call_failed" if backend.available() else "backend_unavailable"
+                return tool_result({
+                    "error": str(error), "backend": backend.name, "stage": backend.stage, "code": code,
+                }, is_error=True)
 
         def input_schema(name):
             tool = builtins.get(name) or tools.get(name)
@@ -308,7 +457,12 @@ async def serve(backends: dict[str, Backend]) -> None:
         )
 
         async with stdio_server() as (reader, writer):
-            await server.run(reader, writer, server.create_initialization_options())
+            scheduler = asyncio.create_task(queue.run())
+            try:
+                await server.run(reader, writer, server.create_initialization_options())
+            finally:
+                scheduler.cancel()
+                await asyncio.gather(scheduler, return_exceptions=True)
 
 
 def main() -> None:

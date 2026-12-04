@@ -3,20 +3,35 @@
 from __future__ import annotations
 
 from base64 import b64encode
+from bisect import bisect_left
 from functools import cache
+from hashlib import sha256
 import math
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory, mkdtemp
+from time import monotonic, sleep
 from typing import Literal
 from uuid import uuid4
 
 from mcp.types import CallToolResult, ImageContent
 
 
-NATIVE_VERSION = "0.5.2"
+NATIVE_VERSIONS = ("0.5.2", "0.5.4")
 INTERACT_SHA256 = "68a99100ed189486f72fbe06c9aa92ab21b20f8ce0d72d3c51b9aa2093fca3f6"
 SIM_SERVER = re.compile(r'(?:^|\s)"?/simserver(?=[:\s"]|$)', re.IGNORECASE)
+
+
+@cache
+def require_grapher_profile(install):
+    fingerprints = {
+        "grapher.dll": "9050ae732b920a6189dc4304ec27151cc75d2ea1b67e65ae82b92f95246b1b0e",
+        "asys.dll": "d1230b1e840e96ab76bf1be31881f4e55e658d7c2bfc13076655fc15d242dcf3",
+    }
+    for name, digest in fingerprints.items():
+        path = Path(install) / name
+        if not path.is_file() or sha256(path.read_bytes()).hexdigest() != digest:
+            raise RuntimeError(f"Native Grapher requires the verified Multisim 14.3.1500.0 {name}")
 
 
 def open_with_output(open_document, output_path, managed_copies):
@@ -251,7 +266,11 @@ def main() -> None:
     from multisim_unified_mcp.lab_analysis import (
         bandwidth, edge_time, parameter_readback, response_vectors, waveform_plot,
     )
-    from multisim_unified_mcp.lab_panels import capture_panel
+    from multisim_unified_mcp.lab_panels import capture_panel, read_multimeter_panel
+    from multisim_unified_mcp.lab_grapher import (
+        grapher_cursor_readout, grapher_image, grapher_outputs, position_grapher_cursors,
+        run_saved_grapher, set_grapher_cursors,
+    )
     from multisim_native_mcp.measurements import series
     from multisim_native_mcp.waveforms import export_csv, parse_raw, signal_index, summarize
     from mcp.types import CallToolResult, ImageContent
@@ -259,8 +278,8 @@ def main() -> None:
     layout_plans = {}
     managed_copies = set()
 
-    if __version__ != NATIVE_VERSION:
-        raise RuntimeError(f"The native worker requires multisim-native-mcp {NATIVE_VERSION}")
+    if __version__ not in NATIVE_VERSIONS:
+        raise RuntimeError(f"The native worker requires multisim-native-mcp {NATIVE_VERSIONS}")
 
     upstream_status = server.host.runtime_status
 
@@ -306,6 +325,7 @@ def main() -> None:
     upstream_script = bridge.editor_script
     logic_script = Path(__file__).with_name("interactive_logic.js").read_text(encoding="utf-8")
     diagnostics_script = Path(__file__).with_name("schematic_diagnostics.js").read_text(encoding="utf-8")
+    grapher_script = Path(__file__).with_name("lab_grapher.js").read_text(encoding="utf-8")
 
     def editor_script():
         logic_profile_matches.cache_clear()
@@ -314,7 +334,7 @@ def main() -> None:
         if source.count(label_function) != 1:
             raise RuntimeError("The pinned native editor's label orientation code has changed")
         source = source.replace(label_function, label_function + "\n  uprightReflections(ref);")
-        return "\n".join((source, logic_script, diagnostics_script))
+        return "\n".join((source, logic_script, diagnostics_script, grapher_script))
 
     bridge.editor_script = service.editor_script = editor_script
     from multisim_native_mcp import edit_contracts
@@ -352,10 +372,30 @@ def main() -> None:
 
     @server.server.tool()
     @server.checked
+    def native_configure_capacitor_initial_voltage(component_ref: str, voltage_v: float | None) -> dict:
+        """Set IC on a stock CAPACITOR_VIRTUAL. Null disables it. Use user-defined transient initial conditions."""
+        if voltage_v is not None and not math.isfinite(voltage_v):
+            raise ValueError("Initial voltage must be finite")
+        with server.host.lock:
+            if server.native_get_parameters(component_ref)["info"][1] != "CAPACITOR_VIRTUAL":
+                raise ValueError("The initial-voltage slots are verified for CAPACITOR_VIRTUAL")
+            operations = [
+                {"operation": "set_parameter", "arguments": {
+                    "component_ref": component_ref, "index": index, "expression": str(value),
+                }}
+                for index, value in ((4, int(voltage_v is not None)), (5, voltage_v or 0.0))
+            ]
+            return parameter_readback(server.native_edit_batch(operations, True, True, True))
+
+    @server.server.tool()
+    @server.checked
     def native_edit_batch(operations: list[dict], include_state: bool = True,
                           atomic: bool = True, include_parameters: bool = False) -> dict:
         """Apply edits as one undo unit. Use standalone edit names (with or without native_) and their argument names. Atomic batches roll back on failure. Returns effective literal parameter values."""
         return parameter_readback(server.native_edit_batch(operations, include_state, atomic, include_parameters))
+
+    if __version__ == "0.5.4":
+        server.server.remove_tool("native_run_dc_sweep")
 
     @server.server.tool()
     @server.checked
@@ -406,7 +446,7 @@ def main() -> None:
 
     def measured_series(raw_path, signal, reference, start, stop):
         data = parse_raw(Path(raw_path))
-        if data["rows"][-1][0] < data["rows"][0][0] and not data["complex"]:
+        if not data["complex"] and data["rows"][-1][0] < data["rows"][0][0]:
             data = {**data, "rows": list(reversed(data["rows"]))}
         axis, samples = series(data, signal, start, stop)
         if reference is not None:
@@ -461,6 +501,56 @@ def main() -> None:
 
     @server.server.tool()
     @server.checked
+    def native_read_waveform_cursors(raw_path: str, signal: str, positions: tuple[float, float],
+                                     quantity: Literal["value", "magnitude", "phase_deg", "gain_db"] = "value",
+                                     reference: str | None = None) -> dict:
+        """Read two cursors and their deltas from a Multisim RAW trace. Positions are seconds or hertz."""
+        data, axis, samples, references = measured_series(raw_path, signal, reference, None, None)
+        if quantity == "value" and (data["complex"] or reference is not None):
+            raise ValueError("Use value for one real trace. Use magnitude or phase for AC data.")
+        if quantity != "value" and not data["complex"]:
+            raise ValueError("Magnitude, phase and gain cursors require AC data")
+        axis_variable = data["variables"][0]
+        unit = data["variables"][signal_index(data, signal)]["unit"]
+        if reference is not None:
+            if data["variables"][signal_index(data, reference)]["unit"] != unit:
+                raise ValueError("Signal and reference must have the same unit")
+            unit = "ratio"
+        points = []
+        for position in positions:
+            if not math.isfinite(position) or not axis[0] <= position <= axis[-1]:
+                raise ValueError(f"Cursor {position} falls outside the RAW trace")
+            i = bisect_left(axis, position)
+            if axis[i] == position:
+                sample, baseline = samples[i], references[i]
+            else:
+                lower, upper = axis[i - 1], axis[i]
+                fraction = (position - lower) / (upper - lower)
+                sample = samples[i - 1] + fraction * (samples[i] - samples[i - 1])
+                baseline = references[i - 1] + fraction * (references[i] - references[i - 1])
+            if reference is not None:
+                if baseline == 0:
+                    raise ValueError(f"Zero reference at cursor {position}")
+                sample /= baseline
+            if quantity == "magnitude":
+                sample = abs(sample)
+            elif quantity == "phase_deg":
+                if sample == 0:
+                    raise ValueError(f"Phase is undefined at cursor {position}")
+                sample = math.degrees(math.atan2(sample.imag, sample.real))
+                unit = "deg"
+            elif quantity == "gain_db":
+                if sample == 0:
+                    raise ValueError(f"Gain is undefined in dB at cursor {position}")
+                sample = 20 * math.log10(abs(sample))
+                unit = "dB"
+            points.append({"x": position, "y": sample})
+        delta_y = points[1]["y"] - points[0]["y"]
+        return {"cursors": points, "delta_x": positions[1] - positions[0], "delta_y": delta_y,
+                "x_unit": axis_variable["unit"], "y_unit": unit, "quantity": quantity}
+
+    @server.server.tool()
+    @server.checked
     def native_export_lab_plot(raw_path: str, signal: str, reference: str | None = None,
                                start: float | None = None, stop: float | None = None,
                                output_path: str | None = None, overwrite: bool = False) -> CallToolResult:
@@ -487,9 +577,122 @@ def main() -> None:
 
     @server.server.tool()
     @server.checked
+    def native_configure_grapher_outputs(analysis_type: Literal["AC", "TRAN", "PSWEEP"],
+                                         outputs: list[str] | None = None,
+                                         save_to_source: bool = False) -> dict:
+        """List or select the saved signals shown in the Multisim Grapher. Names come from the active circuit's analysis catalog. Pass output names such as V(out) to replace the selection. Save to the working file only when requested."""
+        if save_to_source and outputs is None:
+            raise ValueError("Provide outputs when saving an updated selection")
+        host = server.host
+        with host.lock:
+            result = host.simulation_settings("analysis", analysis_type)
+            if outputs is not None:
+                changes = grapher_outputs(result["fields"], outputs)
+                result = host.simulation_settings("analysis", analysis_type, changes,
+                                                  save_to_source=save_to_source,
+                                                  expected_revision=result["revision"])
+        return {"analysis_type": analysis_type, "outputs": grapher_outputs(result["fields"]),
+                "revision": result["revision"], "saved_to_file": result["saved_to_file"]}
+
+    @server.server.tool()
+    @server.checked
+    def native_configure_grapher_sweep_values(values: list[float] | None = None,
+                                              save_to_source: bool = False) -> dict:
+        """Get or replace the explicit value list (in SI units) of the device selected in the saved Multisim Parameter Sweep (PSWEEP). Keeps the selected device, parameter, inner analysis and output signals. Omit values to inspect."""
+        require_grapher_profile(bridge.INSTALL)
+        if values is None and save_to_source:
+            raise ValueError("Provide values when saving a sweep")
+        if values is not None and (not values or not all(math.isfinite(value) for value in values)):
+            raise ValueError("Provide a nonempty list of finite sweep values")
+        host = server.host
+        with host.lock:
+            if values is None:
+                return host.call("labGrapherSweepValues")
+            if host.interactive_status()["state_name"] in ("running", "paused"):
+                raise RuntimeError("Stop simulation before updating the sweep values")
+            checkpoint = host.checkpoint()
+            try:
+                result = host.call("labGrapherSweepValues", {"values": values})
+                host.call("markModified")
+                if save_to_source:
+                    result["save"] = host._save_source()
+            except Exception:
+                host.restore(checkpoint)
+                raise
+            host.undo_stack.append(checkpoint)
+            host.redo_stack.clear()
+            return {**result, "saved_to_file": save_to_source}
+
+    @server.server.tool()
+    @server.checked
+    def native_run_grapher(analysis_type: Literal["AC", "TRAN", "PSWEEP"],
+                           output_path: str | None = None, overwrite: bool = False,
+                           timeout: float = 20) -> CallToolResult:
+        """Run the active working copy's saved AC, transient, or parameter-sweep analysis in Multisim and capture the real Grapher page. Set outputs and analysis options first with native_simulation_settings. Omit output_path for an inline PNG. Use native_export_lab_plot for a plot rendered from RAW data."""
+        require_grapher_profile(bridge.INSTALL)
+        if not math.isfinite(timeout) or not 1 <= timeout <= 45:
+            raise ValueError("timeout must be between 1 and 45 seconds")
+        with server.host.lock:
+            metadata, image = run_saved_grapher(server.host, analysis_type, timeout, output_path, overwrite)
+        content = [ImageContent(type="image", mime_type="image/png", data=image)] if image else []
+        return CallToolResult(content=content, structured_content=metadata)
+
+    @server.server.tool()
+    @server.checked
+    def native_export_grapher(output_path: str | None = None, overwrite: bool = False,
+                             region: tuple[int, int, int, int] | None = None) -> CallToolResult:
+        """Capture the selected native Grapher page. Optionally crop with [left, top, right, bottom] in full PNG pixels, e.g. for separate magnitude and phase images."""
+        require_grapher_profile(bridge.INSTALL)
+        with server.host.lock:
+            server.host.call("circuitState")
+            metadata, image = grapher_image(server.host.process.pid, output_path, overwrite, region)
+        content = [ImageContent(type="image", mime_type="image/png", data=image)] if image else []
+        return CallToolResult(content=content, structured_content=metadata)
+
+    @server.server.tool()
+    @server.checked
+    def native_set_grapher_cursors(visible: bool = True, positions: tuple[float, float] | None = None) -> dict:
+        """Show or hide native cursors. Pass both X positions in seconds or hertz to position them."""
+        require_grapher_profile(bridge.INSTALL)
+        if positions is not None and not visible:
+            raise ValueError("Positions require visible cursors")
+        with server.host.lock:
+            server.host.call("circuitState")
+            pid = server.host.process.pid
+            if positions is not None:
+                return position_grapher_cursors(pid, positions)
+            return set_grapher_cursors(pid, visible)
+
+    @server.server.tool()
+    @server.checked
+    def native_export_grapher_cursor_table(output_path: str | None = None,
+                                           overwrite: bool = False) -> CallToolResult:
+        """Capture the real Grapher cursor readout as a separate PNG."""
+        require_grapher_profile(bridge.INSTALL)
+        with server.host.lock:
+            server.host.call("circuitState")
+            metadata, image = grapher_cursor_readout(server.host.process.pid, output_path, overwrite)
+        content = [ImageContent(type="image", mime_type="image/png", data=image)] if image else []
+        return CallToolResult(content=content, structured_content=metadata)
+
+    @server.server.tool()
+    @server.checked
+    def native_read_multimeter_panel(component_ref: str) -> dict:
+        """Read the actual XMM front-panel value and unit. Start interactive simulation and open the saved instrument panel first. ready=false means its display has not reported a number."""
+        if not re.fullmatch(r"XMM[A-Za-z0-9_]+", component_ref, re.IGNORECASE):
+            raise ValueError("Use a specific XMM instrument reference")
+        host = server.host
+        with host.lock:
+            circuit = host.call("circuitState")
+            if sum(part["ref"].casefold() == component_ref.casefold() for part in circuit["components"]) != 1:
+                raise ValueError("Expected one matching multimeter on the active sheet")
+            return read_multimeter_panel(host.process.pid, component_ref)
+
+    @server.server.tool()
+    @server.checked
     def native_capture_lab_panel(component_ref: str, output_path: str | None = None,
                                  overwrite: bool = False) -> CallToolResult:
-        """Capture the real open XSC oscilloscope, XFG generator or XMM multimeter dialog in the active Multisim project. Open the instrument panel first. Returns the visible instrument readout when available and a PNG."""
+        """Capture the real open XSC oscilloscope, XFG generator or XMM multimeter dialog in the active Multisim project. The panel may be opened on load with com_configure_lab_instrument(show_panel). Returns the visible readout when available and a PNG."""
         if not re.fullmatch(r"X(?:SC|FG|MM)[A-Za-z0-9_]+", component_ref, re.IGNORECASE):
             raise ValueError("Use a specific XSC, XFG or XMM instrument reference")
         with server.host.lock:
@@ -1021,6 +1224,37 @@ def main() -> None:
         """Set a stock INTERACTIVE_DIGITAL_CONSTANT during a running F5 simulation."""
         require_logic_profile()
         return server.host.call("setLogicInput", {"ref": component_ref, "state": state})
+
+    @server.server.tool()
+    @server.checked
+    def native_set_lab_dip_switch(component_ref: str, closed: bool) -> dict:
+        """Open or close the stock DIPSW1 during interactive simulation."""
+        require_logic_profile()
+        return server.host.call("setLabDipSwitch", {"ref": component_ref, "closed": closed})
+
+    @server.server.tool()
+    @server.checked
+    def native_read_schematic_meter(component_ref: str, timeout: float = 10) -> dict:
+        """Read the live numeric value sent to a stock schematic AMMETER or VOLTMETER label."""
+        require_logic_profile()
+        if not math.isfinite(timeout) or not 0 <= timeout <= 60:
+            raise ValueError("timeout must be between 0 and 60 seconds")
+        host = server.host
+        arguments = {"ref": component_ref, "watch_id": uuid4().hex}
+        deadline = monotonic() + timeout
+        try:
+            while True:
+                status = host.call("simulationInfo")
+                if status["error_count"]:
+                    raise RuntimeError(status.get("error_text") or "Interactive simulation reported a native error")
+                if status["state"] != 1:
+                    raise ValueError("Start or resume interactive simulation before reading the meter")
+                result = host.call("labIndicatorReadout", arguments)
+                if result["samples"] or monotonic() >= deadline:
+                    return {**result, "ready": result["samples"] > 0}
+                sleep(0.12)
+        finally:
+            host.call("labStopIndicatorWatch", {"watch_id": arguments["watch_id"]})
 
     @server.server.tool()
     @server.checked

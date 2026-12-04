@@ -22,9 +22,10 @@ This fork builds on [Arthyra/multisim-mcp v0.8.0](https://github.com/Arthyra/mul
 
 ## Analog lab tools
 
-- `native_run_dc_sweep` sweeps an independent source in the native simulator. `native_run_parameter_sweep` restores the original component parameters after the experiment.
+- `native_run_dc_sweep` sweeps an independent source in the native simulator. `native_start_experiment` submits a background parameter sweep with status, cancellation, listing, and retry tools. Independent Native and COM tasks can run concurrently. A single editor session stays serialized and accepts one active experiment. Interrupted records require manual inspection and retry after service restart. See [Background experiments and concurrency](QUICKSTART.md#后台实验与并行).
 - `native_measure_lab_response` measures cutoff frequencies, bandwidth, and 10–90% rise or fall time. `native_read_lab_meter` reads DC and RMS results from waveforms, and `native_export_lab_plot` renders traces and Bode plots.
-- `com_list_lab_instruments` and `com_configure_lab_instrument` read saved instrument settings or apply them to a new `.ms14` copy. Reopen the copy to use the settings, and call `native_capture_lab_panel` to capture an open instrument panel. See the [local setup](QUICKSTART.md#lab-instruments-and-schematic-setup).
+- `native_run_grapher` runs the saved AC, transient, or parameter sweep and captures the native result page. `native_export_grapher` captures the selected page again. Select traces with `native_configure_grapher_outputs`. See [Native Grapher and multimeter](QUICKSTART.md#native-grapher-and-multimeter).
+- `com_list_lab_instruments` and `com_configure_lab_instrument` read saved instrument settings or apply them to a new `.ms14` copy. After reopening, use `native_capture_lab_panel` to capture an open panel or `native_read_multimeter_panel` to get an XMM value and unit. See the [local setup](QUICKSTART.md#lab-instruments-and-schematic-setup).
 
 ## Compatibility and limits
 
@@ -39,7 +40,7 @@ Run `./install.ps1` in PowerShell, then add the generated stdio configuration to
 
 DeepSeek Harness can connect to the local gateway through the adapter in this repository. See the [Harness adapter setup](integrations/deepseek-harness/README.md#english).
 
-[Multisim Native MCP v0.5.2](https://github.com/y-wi/multisim-native-mcp/tree/v0.5.2) provides native editing, checks, and simulation. [Multisim MCP v1.3.1](https://github.com/yxy050208/multisim-mcp/tree/v1.3.1) provides COM numerical analysis. This project adds whole-sheet layout and routing, row-by-row interactive truth-table checks, and a same-file handoff.
+[Multisim Native MCP v0.5.4](https://github.com/y-wi/multisim-native-mcp/tree/v0.5.4) provides native editing, checks, and simulation. [Multisim MCP v1.3.1](https://github.com/yxy050208/multisim-mcp/tree/v1.3.1) provides COM numerical analysis. This project adds whole-sheet layout and routing, row-by-row interactive truth-table checks, and a same-file handoff.
 
 ## License
 

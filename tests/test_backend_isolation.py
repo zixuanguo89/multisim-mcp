@@ -75,6 +75,7 @@ async def fake_backend(role: str, stop_on_call: bool, omit: str, wait_for: str, 
 async def gateway(*, missing=None, crashes=None, omit=None, waits=None, close_on=None):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        source = str(Path(__file__).resolve().parents[1] / "src")
         config = root / "config.toml"
         settings = []
         for role in TOOLS:
@@ -85,11 +86,13 @@ async def gateway(*, missing=None, crashes=None, omit=None, waits=None, close_on
             ]
             settings.extend([
                 f"[{role}]", f"command = {json.dumps(command)}", f"args = {json.dumps(args)}", "",
+                f"[{role}.env]", f"PYTHONPATH = {json.dumps(source)}", "",
             ])
         config.write_text("\n".join(settings), encoding="utf-8")
         params = StdioServerParameters(
             command=sys.executable,
             args=["-c", "from multisim_unified_mcp import main; main()", "--config", str(config)],
+            env={"MULTISIM_UNIFIED_JOB_DIR": str(root / "jobs"), "PYTHONPATH": source},
         )
         async with stdio_client(params) as streams, ClientSession(*streams, read_timeout_seconds=30) as session:
             await session.initialize()
@@ -225,7 +228,8 @@ class BackendIsolationTest(unittest.IsolatedAsyncioTestCase):
                         self.assertTrue(status["native"]["available"])
                         self.assertFalse(status["native"]["reachable"])
                         self.assertTrue(status["com"]["reachable"])
-                        self.assertFalse(com_call.done())
+                        result = await asyncio.wait_for(com_call, timeout=3)
+                        self.assertEqual(result.structured_content, {"calls": ["open_circuit"]})
                     finally:
                         marker.touch()
                         await com_call

@@ -1088,6 +1088,15 @@ def main() -> None:
 
     @server.server.tool()
     @server.checked
+    def native_verify_schematic_nets(expected_nets: dict[str, list[tuple[str, str]]],
+                                     strict: bool = True) -> dict:
+        """Verify the active schematic against {name: [[component_ref, pin], ...]}. Reference names may differ from native net names. Reports missing, ambiguous, unconnected, split, and merged terminals or nets. Strict mode detects undeclared pins on the specified nets. Use a component ID for repeated references. Read-only."""
+        from multisim_unified_mcp.schematic_verification import verify_schematic_nets
+
+        return verify_schematic_nets(server.host.get_connectivity(), expected_nets, strict)
+
+    @server.server.tool()
+    @server.checked
     def native_plan_sheet_layout(blocks: dict[str, list[str]] | None = None, fixed_refs: list[str] | None = None,
                                  canvas: tuple[int, int] | None = None,
                                  supply_load_pins: dict[str, str] | None = None,
@@ -1153,6 +1162,9 @@ def main() -> None:
                     expected |= new_groups
                     candidate['planned_net_count'] = len(new_groups)
                     candidate['planned_native_junctions'] = sum(edit['operation'] == 'split_wire' for edit in wiring)
+                    operations.extend({'operation': 'move_component_label', 'arguments': {
+                        key: move[key] for key in ('component_ref', 'kind', 'x', 'y')
+                    }} for move in candidate.get('label_moves', ()))
                 candidate['plan_id'] = register_layout_plan(
                     layout_plans, layout_identity(host, original), operations, expected)
                 result['recommended'] = name

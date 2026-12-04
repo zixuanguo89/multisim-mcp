@@ -7,7 +7,7 @@ from .layout_workflow import checked_layout_issues
 from .sheet_layout import block_proposals
 from .sheet_routing import routing_neighborhoods, shared_channel_options
 from .wiring import (
-    PLACEMENT_METRICS, compare_placements, normalized, pin_exit, plan_local_routing,
+    PLACEMENT_METRICS, compare_placements, label_move_hints, normalized, pin_exit, plan_local_routing,
     preview_route_state, repeated_crossing_issues,
 )
 
@@ -25,10 +25,56 @@ def review_reasons(metrics, baseline, new_issues):
     return reasons
 
 
+def nearby_terminal_pairs(pins):
+    """Connect the nearest remaining terminal to the tree, starting at the first pin."""
+    connected, remaining = pins[:1], pins[1:]
+    while remaining:
+        _, source_index, target_index = min(
+            (abs(source['x'] - target['x']) + abs(source['y'] - target['y']), i, j)
+            for i, source in enumerate(connected) for j, target in enumerate(remaining)
+        )
+        target = remaining.pop(target_index)
+        yield connected[source_index], target
+        connected.append(target)
+
+
+def clear_route_labels(drawing, check_layout, intersects):
+    hints = label_move_hints(drawing, check_layout(drawing['components'], drawing['wires'])['issues'], intersects)
+    if not hints:
+        return drawing, hints
+    positions = {(hint['component_ref'], hint['kind']): hint for hint in hints}
+
+    def moved_bounds(part, label):
+        hint = positions.get((part['id'], label['kind']))
+        bounds = label.get('bounds')
+        if not hint or not bounds:
+            return label
+        dx = hint['x'] - round((bounds['left'] + bounds['right']) / 2)
+        dy = hint['y'] - round((bounds['top'] + bounds['bottom']) / 2)
+        return {**label, 'bounds': {key: value + (dx if key in ('left', 'right') else dy)
+                                    for key, value in bounds.items()}}
+
+    components = [{**part, 'labels': [moved_bounds(part, label) for label in part.get('labels', ())]}
+                  for part in drawing['components']]
+    return {**drawing, 'components': components}, hints
+
+
 def plan_unwired_sheet(state, planned_nets, movable, intersects, orthogonal_path, check_layout, blocks=None):
+    original = _plan_unwired_sheet(state, planned_nets, movable, intersects, orthogonal_path, check_layout, blocks)
+    if original['ranked'] or not any(len(pins) > 2 for pins in planned_nets.values()):
+        return original
+    nearby = _plan_unwired_sheet(state, planned_nets, movable, intersects, orthogonal_path, check_layout, blocks,
+                                use_nearby_tree=True)
+    return {**nearby, 'baseline': original['baseline'],
+            'candidates': original['candidates'] + nearby['candidates'],
+            'tradeoffs': (nearby['tradeoffs'] + original['tradeoffs'])[:3]}
+
+
+def _plan_unwired_sheet(state, planned_nets, movable, intersects, orthogonal_path, check_layout, blocks,
+                        use_nearby_tree=False):
     parts = {part['ref']: part for part in state['components']}
     connected = {wire[side]['id'] for wire in state['wires'] for side in ('source', 'target')}
-    seen = set(connected)
+    seen = set()
     hypothetical = []
     alignments = {}
 
@@ -38,22 +84,25 @@ def plan_unwired_sheet(state, planned_nets, movable, intersects, orthogonal_path
         if len(found) != 1:
             raise ValueError(f'Unknown or ambiguous planned pin: {ref}.{name}')
         pin, = found
+        if pin['id'] in connected:
+            raise ValueError(f'Planned pin is already wired: {ref}.{name}. Inspect the existing wire before routing.')
         if pin['id'] in seen:
-            raise ValueError(f'Planned pin must be free and appear in only one net: {ref}.{name}')
+            raise ValueError(f'Planned pin can appear in only one net: {ref}.{name}')
         seen.add(pin['id'])
         return {**pin, 'ref': ref, 'pin': name, 'component_id': part['id']}
 
     for name, specs in planned_nets.items():
         if len(specs) < 2:
             raise ValueError(f'Planned net {name} needs at least two pins')
-        source, *targets = [resolve(*spec) for spec in specs]
-        for target in targets:
+        pins = [resolve(*spec) for spec in specs]
+        pairs = nearby_terminal_pairs(pins) if use_nearby_tree else ((pins[0], pin) for pin in pins[1:])
+        for source, target in pairs:
             a, b = (source['x'], source['y']), (target['x'], target['y'])
             seed = normalized([a, (b[0], a[1]), b])
             hypothetical.append({'id': f'planned:{len(hypothetical)}', 'net': name,
                                  'source': source, 'target': target,
                                  'points': [dict(x=x, y=y) for x,y in seed]})
-            if len(targets) != 1:
+            if len(pins) != 2:
                 continue
             for pin, other in ((source, target), (target, source)):
                 ref = pin['ref']
@@ -186,6 +235,13 @@ def plan_unwired_sheet(state, planned_nets, movable, intersects, orthogonal_path
     original_issues = checked_layout_issues(state, check_layout, intersects)
     baseline = evaluated[0].get('metrics')
     for candidate in evaluated:
+        if use_nearby_tree:
+            candidate['name'] += ' + nearby_tree'
+        if candidate.get('unrouted_wires'):
+            candidate['unrouted_connections'] = [
+                {'net': wire['net'], **{key: [wire[key]['ref'], wire[key]['pin']] for key in ('source', 'target')}}
+                for ident in candidate['unrouted_wires'] if (wire := planned_ids.get(ident)) is not None
+            ]
         candidate['planned_routes'] = []
         routes = candidate.get('routes')
         if routes is None:
@@ -197,6 +253,14 @@ def plan_unwired_sheet(state, planned_nets, movable, intersects, orthogonal_path
         preview = preview_route_state(combined, candidate['moves'], {}, routes)
         issues = checked_layout_issues(preview, check_layout, intersects)
         candidate['review_reasons'] = review_reasons(candidate['metrics'], baseline, issues - original_issues)
+        if candidate['review_reasons'] and set(candidate['review_reasons']) <= {'label_contacts', 'wire_overlaps_label'}:
+            adjusted, label_moves = clear_route_labels(preview, check_layout, intersects)
+            if label_moves:
+                adjusted_issues = checked_layout_issues(adjusted, check_layout, intersects) - original_issues
+                adjusted_metrics = compare_placements(adjusted, [], intersects, orthogonal_path)['baseline']
+                reasons = review_reasons(adjusted_metrics, baseline, adjusted_issues)
+                if not reasons and not any(issue[0] == 'label_overlap' for issue in adjusted_issues):
+                    candidate.update(metrics=adjusted_metrics, label_moves=label_moves, review_reasons=[])
         for route in routes:
             if wire := planned_ids.get(route['wire_id']):
                 candidate['planned_routes'].append({'net': wire['net'], 'points': route['points'],

@@ -112,6 +112,7 @@ TOOLS = {
         "native_prepare_components",
         "native_session_changes",
         "native_get_connectivity",
+        "native_verify_schematic_nets",
         "native_resolve_signal",
         "native_plot_waveform",
         "native_decode_seven_segment",
@@ -181,7 +182,7 @@ REQUIRED_TOOLS = {
 DAILY_TOOLS = frozenset("""
     native_open_copy native_create_circuit native_close_copy native_save_copy
     native_get_circuit_state native_search_library native_place_component native_edit_batch
-    native_check_netlist native_check_layout native_plan_sheet_layout native_apply_layout_plan
+    native_check_netlist native_check_layout native_plan_sheet_layout native_apply_layout_plan native_verify_schematic_nets
     native_export_image native_run_grapher native_run_analysis native_read_waveform
     native_measure_waveform native_start_experiment native_experiment_status native_cancel_experiment
     native_list_experiments native_retry_experiment native_verify_f5_cases native_configure_grapher_outputs

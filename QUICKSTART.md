@@ -45,6 +45,8 @@
 
 用 `blocks` 将需要协调摆位的器件列入候选。推荐方案须通过元件、标注及异网重叠检查，并避免增加长距离贴线。如果找不到合格方案，`tradeoffs` 会列出最接近的候选及需要处理的问题。可据此改变分组、锁定位置或扩大画布再试。
 
+多引脚网络可改用就近分支，标注挡线时会尝试移动标注。仍有走不通的分支时，查看候选中的 `unrouted_connections`，按网络名和两端引脚定位。按原图抄录的网络还可传给 `native_verify_schematic_nets` 的 `expected_nets`，在保存并重开后复核断网、误并、悬空和多接的引脚。原图网络名可以和 Multisim 自动编号不同。仅核对局部时可设 `strict: false`，允许指定网络上存在其他引脚。
+
 如果是两根线反复交叉（`repeated_wire_crossing`），用返回的 `wire_ids` 调用 `native_plan_local_routing`，设置 `include_neighbors: true` 可将竞争通道的邻线纳入比较。如果是多线在同一区域扎堆交叉（`crowded_crossing_region`），将该区域至多 16 根线的 `wire_ids` 传入 `native_plan_local_placement`。工具会从线端推断可移动的器件和接点，并和只改线的方案比较。用 `fixed_refs` 锁定要保留位置的器件。
 
 <details>
@@ -143,6 +145,8 @@ Call `native_export_image` without `output_path` to view the complete schematic 
 To lay out an entire schematic, call `native_plan_sheet_layout` on a working copy. Use `blocks` to name functional groups of part references, for example `{"inputs":["K1","K2"],"logic":["U1"],"outputs":["Y1","Y2"]}`. The tool compares block moves, terminal alignment, and rerouting in place. Use `fixed_refs` to lock parts and `canvas: [width, height]` to enlarge the sheet. With `supply_load_pins`, the tool also tries to connect the selected loads to an existing rail on their net and reports that branch's changes separately. Apply the recommended `plan_id` with `native_apply_layout_plan` and export matched before/after images if needed. If no candidate improves the current layout, use the candidate metrics and conflicts to revise the block grouping.
 
 You can omit `blocks` to infer groups from native connectivity and aligned component rows or columns. The preview reports those groups so you can override them. `native_plan_sheet_layout` tries alternative routes jointly for wires competing in the same area. It also tries narrowing corridors free of parts, labels, and turns while preserving the order of the wires through them.
+
+The planner can try nearby branches for multi-pin nets and move labels that block a route. See `unrouted_connections` for the net and endpoints of any remaining unrouted branch. To compare a saved and reopened circuit with a reference, pass the original pin groups as `expected_nets` to `native_verify_schematic_nets`. Reference names may differ from the native net names. For a partial comparison, set `strict: false` to allow other terminals on the specified nets.
 
 After placing parts, pass `planned_nets`, for example `{"addr0":[["K1","OUT"],["U1","A"]]}`, to preview placement and routing before wiring. List the driving pin first, followed by the load pins. The planner compares pin alignment, staggered switch positions, and shared routing space. With `wire_planned_nets: true`, applying the reviewed `plan_id` places and wires the sheet in one native edit with junctions at shared branches. By default, the plan only applies placement and changes to existing wires. Compare candidates in memory and reuse one working copy until you save the final design. To discard the scratch tab, call `native_close_copy` with `save_changes: false` and its absolute `discard_copy_path` before removing or reusing the file. Each planned pin must be free and belong to a single planned net.
 

@@ -6,7 +6,31 @@
 
 本分支基于 [Arthyra/multisim-mcp v0.8.0](https://github.com/Arthyra/multisim-mcp/tree/v0.8.0)，增加面向模电实验的直流扫描、波形测量和仪器工具。版本变更和实机验证见[更新记录](CHANGELOG.md)。
 
-[打开快速开始](QUICKSTART.md#简体中文)
+[安装](#安装) · [打开快速开始](QUICKSTART.md#简体中文)
+
+## 安装
+
+需要 64 位 Windows、已激活的 32 位 NI Multisim 14.3.3 Patch 3（`multisim.exe` 文件版本 `14.3.1500.0`）、64 位 Python 3.11 或以上，以及 32 位 CPython 3.12。首次安装需要联网下载依赖。 [Python 下载](https://www.python.org/downloads/windows/) · [Multisim 兼容性](QUICKSTART.md#multisim-143-compatibility)
+
+1. 在 GitHub Release 中下载 **Source code (zip)** 并解压。也可以用 Git 获取同一版本。 [GitHub Releases](https://github.com/zixuanguo89/multisim-mcp/releases)
+
+   ```powershell
+   git clone --branch v0.8.2-lab.1 https://github.com/zixuanguo89/multisim-mcp.git
+   Set-Location multisim-mcp
+   ```
+
+2. 在包含 `install.ps1` 的目录打开 PowerShell，运行安装与诊断命令。
+
+   ```powershell
+   .\install.ps1
+   .\.install\gateway\Scripts\multisim-unified-mcp.exe --config .install\multisim.local.toml --doctor
+   ```
+
+   安装器默认将网关、Native 和 COM 装到 `.install`。如果无法自动找到 Python，可用 `py -0p` 查看已注册的解释器，再传入 `-Python64`、`-Python32` 的完整路径。Multisim 装在自定义目录时，传入 `-MultisimPath`，指向包含 `multisim.exe` 的目录。诊断结果中 `ok: true` 表示安装检查通过。
+
+3. **连接 Codex。** 将生成的 `.install\multisim.client.toml` 中的整段 `[mcp_servers.multisim_unified]` 合并到 `%USERPROFILE%\.codex\config.toml`。如果已存在同名段，替换该段。重新连接 MCP 或重启客户端，再调用 `gateway_status`，确认 Native 和 COM 的 `reachable` 都为 `true`。其他支持 stdio 的客户端可使用同一配置片段里的 `command` 和 `args`。
+
+离线 `.ms14` 转换、表计参数修改和从网表生成原理图需要另外配置 Node.js 编解码器。原理图生成还需要从本机授权 Multisim 样例生成的元件模板。离线仿真需要 ngspice，可在 `multisim.local.toml` 的 `[com.env]` 中用 `MULTISIM_MCP_NGSPICE` 指定可执行文件。 [仪器与原理图设置](QUICKSTART.md#lab-instruments-and-schematic-setup) · [离线作业与 ngspice](QUICKSTART.md#persistent-job-queue)
 
 ## 原理图布线
 
@@ -37,7 +61,7 @@
 
 ## 文档与上游
 
-在 PowerShell 中运行 `./install.ps1`，再将生成的 stdio 配置添加到 MCP 客户端。[QUICKSTART.md](QUICKSTART.md#简体中文)包含安装条件、诊断和验证步骤。[AGENTS.md](AGENTS.md)说明如何检查电路和保护原工程。
+[快速开始](QUICKSTART.md#简体中文)包含诊断、示例与验证步骤。[AGENTS.md](AGENTS.md)说明如何检查电路和保护原工程。
 
 DeepSeek Harness 可通过仓库内的适配插件连接本机网关。安装和设置见 [Harness 适配插件](integrations/deepseek-harness/README.md)。
 

@@ -6,7 +6,31 @@ An unofficial local MCP integration for NI Multisim, focused on helping AI assis
 
 This fork builds on [Arthyra/multisim-mcp v0.8.0](https://github.com/Arthyra/multisim-mcp/tree/v0.8.0) and adds DC sweep, waveform measurements, and instrument tools for analog electronics labs. See the [changelog](CHANGELOG.md) for release details and hardware verification.
 
-[Open the quick-start guide](QUICKSTART.md#english)
+[Installation](#installation) · [Quick start](QUICKSTART.md#english)
+
+## Installation
+
+Install and activate 32-bit NI Multisim 14.3.3 Patch 3 on 64-bit Windows. The tested `multisim.exe` file version is `14.3.1500.0`. Install 64-bit Python 3.11 or later and 32-bit CPython 3.12. The first installation downloads dependencies. [Python downloads](https://www.python.org/downloads/windows/) · [Multisim compatibility](QUICKSTART.md#multisim-143-compatibility)
+
+1. Download and extract **Source code (zip)** from GitHub Releases, or get the same version with Git. [GitHub Releases](https://github.com/zixuanguo89/multisim-mcp/releases)
+
+   ```powershell
+   git clone --branch v0.8.2-lab.1 https://github.com/zixuanguo89/multisim-mcp.git
+   Set-Location multisim-mcp
+   ```
+
+2. Open PowerShell in the directory containing `install.ps1`, install the gateway and backends, and run diagnostics.
+
+   ```powershell
+   .\install.ps1
+   .\.install\gateway\Scripts\multisim-unified-mcp.exe --config .install\multisim.local.toml --doctor
+   ```
+
+   The default install directory is `.install`. If automatic Python discovery fails, use `py -0p` to list registered interpreters, then pass their full paths with `-Python64` and `-Python32`. For a custom Multisim installation, set `-MultisimPath` to the directory containing `multisim.exe`. A successful diagnostic reports `ok: true`.
+
+3. **Connect Codex.** Copy the generated `[mcp_servers.multisim_unified]` block from `.install\multisim.client.toml` into `%USERPROFILE%\.codex\config.toml`, replacing the existing block with the same name if present. Reconnect MCP or restart the client, then call `gateway_status` and check that both Native and COM report `reachable: true`. For another stdio client, use the generated `command` and `args`.
+
+Offline `.ms14` conversion, instrument settings, and schematic generation from netlists require the Node.js codec setup. Schematic generation also needs a component pack from your licensed local Multisim samples. For offline simulation, set `MULTISIM_MCP_NGSPICE` in the `[com.env]` section of `multisim.local.toml` to the ngspice executable. [Instrument and schematic setup](QUICKSTART.md#lab-instruments-and-schematic-setup) · [Offline jobs and ngspice](QUICKSTART.md#persistent-job-queue)
 
 ## Schematic routing
 
@@ -36,7 +60,7 @@ This fork builds on [Arthyra/multisim-mcp v0.8.0](https://github.com/Arthyra/mul
 
 ## Documentation and upstream projects
 
-Run `./install.ps1` in PowerShell, then add the generated stdio configuration to your MCP client. [QUICKSTART.md](QUICKSTART.md#english) covers requirements, diagnostics, and verification. [AGENTS.md](AGENTS.md) covers circuit checks and protecting the original design.
+[Quick start](QUICKSTART.md#english) covers diagnostics, examples, and verification. [AGENTS.md](AGENTS.md) covers circuit checks and protecting the original design.
 
 DeepSeek Harness can connect to the local gateway through the adapter in this repository. See the [Harness adapter setup](integrations/deepseek-harness/README.md#english).
 

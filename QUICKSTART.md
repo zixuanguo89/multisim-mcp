@@ -35,6 +35,8 @@
 
 ### 原理图排版与布线
 
+按参考图复刻时，可在 Codex 中调用随附的 [`$multisim-reference-routing`](skills/multisim-reference-routing/SKILL.md)。已有导线可把原生导线 ID 和起点到终点的正交拐点坐标作为 `routes` 交给 `native_preview_reference_routing`。坐标是原生图纸坐标，不是截图像素；现有端点和接点位置不变，不会添加新支路。预览返回可用的 `plan_id` 后，在同一工作副本调用 `native_apply_layout_plan`，核对后另存。
+
 先调用 `native_export_image`，省略 `output_path`，直接查看整张原理图。确定哪段线绕行、哪个接点挤在一起、哪些器件移位能拉直走线，再选择布线工具。调整后复看整图，细节看不清时传 `region` 放大。预览会直接返回 MCP 图片并清理临时文件。需要保存成品图时才传 `output_path`。如果客户端没有把图片交给模型，可用它的图片查看器打开导出的 PNG，或说明图面尚待复核。网表和布局诊断用于验证连接和定位问题。
 
 整理整张原理图时，在工程副本上调用 `native_plan_sheet_layout`。用 `blocks` 给输入、逻辑、输出和反馈等功能块各列一组器件编号，如 `{"inputs":["K1","K2"],"logic":["U1"],"outputs":["Y1","Y2"]}`。工具比较成组移动、端子对齐和原位重布线，可用 `fixed_refs` 锁定摆位，或用 `canvas: [宽, 高]` 扩大图纸。指定 `supply_load_pins` 时，工具还会尝试把所选负载接到已有的同网主线，单独报告供电支路的变化。推荐方案返回 `plan_id`，可用 `native_apply_layout_plan` 一次应用，需要时可导出前后图。没有推荐方案时，工具会列出候选的指标和冲突，供调整功能块划分后再试。
@@ -139,6 +141,8 @@ In `gateway_status`, `available` means the backend session is still connected. `
 Use one temporary working copy per task. Compare placement and routing in memory and keep any inspection images in the same temporary directory. Deliver one main project per requested circuit or method and keep its filename on later revisions. Use the delivery directory for final projects and requested reports, images, or test results. Use `native_save_copy` to save the final project to its delivery path. In direct mode, saving to the delivery path removes the gateway-created temporary source. In comparison-copy mode, close the scratch tab with `save_changes: false` and `discard_copy_path` so the gateway can remove its own temporary working file. The client manages any paths it explicitly chose. Give the exact paths of the final files.
 
 ### Schematic layout and routing
+
+To recreate a reference image, use the companion Codex skill [`$multisim-reference-routing`](skills/multisim-reference-routing/SKILL.md). For existing wires, pass native wire IDs and source-to-target orthogonal waypoints as `routes` to `native_preview_reference_routing`. Use native sheet coordinates, not screenshot pixels. Endpoints and junction positions stay fixed; no new branches are added. If the preview issues a `plan_id`, call `native_apply_layout_plan` on the same working copy, verify it, and save separately.
 
 Call `native_export_image` without `output_path` to view the complete schematic before choosing what to move or reroute. Identify detours, crowded junctions, and leads that a part move could straighten. Review the complete drawing again after editing and use `region` for details. The preview returns an MCP image and removes the temporary render. Supply `output_path` when you need an exported image file. If the client does not pass images to the model, use its image viewer to open the exported PNG or report that visual review is pending. Use netlist and layout checks to verify connectivity and locate problems.
 

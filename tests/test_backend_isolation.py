@@ -112,6 +112,14 @@ class BackendIsolationTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("remove task-owned temporary files", description)
             self.assertIn("review the complete drawing", tools["native_check_layout"].description)
 
+    async def test_reference_routing_uses_daily_stdio_gateway(self):
+        name = "native_preview_reference_routing"
+        async with gateway() as session:
+            self.assertIn(name, {tool.name for tool in (await session.list_tools()).tools})
+            preview = await session.call_tool(name, {"routes": {"w1": [[0, 0], [9, 0]]}})
+            self.assertFalse(preview.is_error)
+            self.assertEqual(preview.structured_content, {"calls": [name]})
+
     async def test_gateway_preserves_inline_schematic_content(self):
         async with gateway() as session:
             preview = await session.call_tool("native_export_image", {})

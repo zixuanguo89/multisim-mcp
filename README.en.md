@@ -22,6 +22,8 @@ This fork builds on [Arthyra/multisim-mcp v0.8.0](https://github.com/Arthyra/mul
 - **Share a trunk within a net.** New wires and native branch junctions can be created in one edit. For existing circuits, local rerouting can include neighboring wires that cross, overlap, or run too close for long stretches.
 - **Preview and verify the edit.** Compare candidates on one working copy, then verify pin-to-net assignments and check for collisions after applying a plan. Export before-and-after images at the same scale when needed. See [schematic layout and routing](QUICKSTART.md#schematic-layout-and-routing).
 
+**Recreating a reference image?** Put the [reference-routing skill folder](skills/multisim-reference-routing/) on your Codex skill path and invoke `$multisim-reference-routing`. See [Quick start](QUICKSTART.md#schematic-layout-and-routing) for applying explicit waypoints to existing wires.
+
 ## Native editing and simulation
 
 - **Edit schematics.** Look up and place specific parts from the Multisim master database, save an editable `.ms14`, and verify electrical connectivity using the native netlist.

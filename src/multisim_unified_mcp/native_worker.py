@@ -15,6 +15,7 @@ from typing import Literal
 from uuid import uuid4
 
 from mcp.types import CallToolResult, ImageContent
+from pydantic import StrictInt
 
 
 NATIVE_VERSIONS = ("0.5.2", "0.5.4")
@@ -1029,6 +1030,23 @@ def main() -> None:
             expected = terminal_groups(state['wires'] + ordered.pop('new_links'))
             ident = register_layout_plan(layout_plans,identity,operations,expected)
             return {**ordered,'supply':supply,'plan_id':ident}
+
+    @server.server.tool()
+    @server.checked
+    def native_preview_reference_routing(routes: dict[str, list[tuple[StrictInt, StrictInt]]]) -> dict:
+        """Preview exact orthogonal paths for existing native wire IDs: {wire_id: [[x,y], ...]}. Coordinates are native sheet units in source-to-target order and must include the current pin or junction positions. Does not create or move junctions. No changes are made unless you apply the returned plan_id using native_apply_layout_plan."""
+        from multisim_native_mcp.layout import check_layout, intersects
+        from multisim_unified_mcp.layout_workflow import reference_route_preview
+        from multisim_unified_mcp.wiring import terminal_groups
+
+        host = server.host
+        with host.lock:
+            state = host.call('circuitState', {'include_nets': True})
+            result, operations, exact_routes = reference_route_preview(state, routes, check_layout, intersects)
+            if operations:
+                result['plan_id'] = register_layout_plan(layout_plans, layout_identity(host, state), operations,
+                                                        terminal_groups(state['wires']), exact_routes=exact_routes)
+            return result
 
     @server.server.tool()
     @server.checked

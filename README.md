@@ -8,7 +8,7 @@
 
 需要 Windows x64、已激活的 Multisim 14.3.1500.0、64 位 Python 3.11+ 和 32 位 CPython 3.12。
 
-1. 解压 [Multisim-MCP-Windows.zip](https://github.com/zixuanguo89/Multisim-MCP/releases/latest/download/Multisim-MCP-Windows.zip)，在目录中用 PowerShell 运行 `.\install.ps1`。
+1. 解压 [Multisim-MCP-Windows.zip](https://github.com/zixuanguo89/Multisim-MCP/releases/download/v0.9.0/Multisim-MCP-Windows.zip)，在目录中用 PowerShell 运行 `.\install.ps1`。
 2. 将 `.install\multisim.client.toml` 合并到 `%USERPROFILE%\.codex\config.toml`，重新连接 MCP。
 
 [源码安装与排错](INSTALL.md) · [快速开始](QUICKSTART.md) · [原项目](https://github.com/zixuanguo89/multisim-mcp-legacy)

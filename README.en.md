@@ -8,7 +8,7 @@ Edit NI Multisim schematics, plan wiring and run simulations through MCP. Rust a
 
 Requires Windows x64, activated Multisim 14.3.1500.0, Python 3.11+ x64 and CPython 3.12 x86.
 
-1. Extract [Multisim-MCP-Windows.zip](https://github.com/zixuanguo89/Multisim-MCP/releases/latest/download/Multisim-MCP-Windows.zip) and run `./install.ps1` in PowerShell.
+1. Extract [Multisim-MCP-Windows.zip](https://github.com/zixuanguo89/Multisim-MCP/releases/download/v0.9.0/Multisim-MCP-Windows.zip) and run `./install.ps1` in PowerShell.
 2. Merge `.install/multisim.client.toml` into `~/.codex/config.toml` and reconnect MCP.
 
 [Source builds and troubleshooting](INSTALL.md) · [Quick start](QUICKSTART.md#english) · [Upstream](https://github.com/zixuanguo89/multisim-mcp-legacy)

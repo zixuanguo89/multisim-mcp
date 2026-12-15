@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          architecture: x64
+
+      - name: Install the gateway
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --no-deps --only-binary=:all: -r requirements/gateway.txt
+          python -m pip install --no-deps .
+          python -m pip check
+
+      - name: Run unit and MCP protocol tests
+        run: python -m unittest discover -s tests -v
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Run DeepSeek Harness adapter tests
+        working-directory: integrations/deepseek-harness
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci --ignore-scripts
+          npm test

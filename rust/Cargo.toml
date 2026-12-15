@@ -1,0 +1,12 @@
+[package]
+name = "multisim-geometry"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "_geometry"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.24.2", features = ["extension-module", "abi3-py311", "generate-import-lib"] }
